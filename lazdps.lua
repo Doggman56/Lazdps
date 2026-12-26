@@ -34,14 +34,15 @@
             /ldps second Bob      use this character's log too, for what this one misses (dead, ported, too far away).
                                   They have to be on this PC and on E3. "off" goes back to one. A full file name works too.
             /ldps log <file>      use this log file instead of finding it
+            /ldps theme gold      gold, glass, ember, stone or plain (also in Options)
             /ldps update          look for a new version now, or install the one it found
             /ldps stop
   Names   : optional file lazdps_names.txt in the MacroQuest config folder. One per line: Pet=Owner, or just a player.
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.5'
-local WHATS_NEW = 'Update button: new versions show up right here.'   -- one line; people see it before they update
+local VERSION = '3.6'
+local WHATS_NEW = 'Five looks to pick from: Options, Theme.'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/lazdps.lua'   -- where updates come from
 
 local LOAD_MIN  = 60       -- minutes of old log to read at the start...
@@ -65,7 +66,7 @@ end
 local ME = tostring(try(function() return mq.TLO.Me.CleanName() end, 'Unknown'))
 local OWN = ME                             -- whose log the line being read is from ("You" in it means them)
 
-local O = { chan = 'group', only = false, small = false, gap = 10, top = 10, second = '', nameds = false, auto = false, scale = 1, keep = 30, mode = 'damage' }   -- saved options
+local O = { chan = 'group', only = false, small = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, panel = false, scale = 1, keep = 30, mode = 'damage' }   -- saved options
 local began = os.time()                     -- the little box never shows a fight that ended before this
 local pets, manual = {}, {}                -- pet name in small letters -> owner; manual = the ones you set
 local listed, guess = {}, {}               -- pets known only from a list, checked in game when seen; classes from EQLogParser
@@ -77,7 +78,7 @@ local ask = {}                             -- single names nobody has identified
 local OPT = string.format('%s/lazdps_%s.txt', tostring(mq.configDir), ME)
 local function saveOptions()
     local fh = io.open(OPT, 'w'); if not fh then return end
-    fh:write('chan=', O.chan, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\n')
+    fh:write('chan=', O.chan, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\ntheme=', O.theme, '\nsolid=', O.solid, '\npanel=', tostring(O.panel), '\n')
     if O.log then fh:write('log=', O.log, '\n') end
     for p, o in pairs(manual) do fh:write('pet=', p, '>', o, '\n') end
     for p, o in pairs(pets) do if not listed[p] and not manual[p] then fh:write('own=', p, '>', o, '\n') end end
@@ -89,8 +90,9 @@ do
     if fh then
         for l in fh:lines() do
             local k, v = l:match('^(%a+)=([^\r\n]+)')
-            if k == 'chan' or k == 'log' or k == 'second' then O[k] = v
-            elseif k == 'only' or k == 'small' or k == 'nameds' or k == 'auto' then O[k] = v == 'true'
+            if k == 'chan' or k == 'log' or k == 'second' or k == 'theme' then O[k] = v
+            elseif k == 'only' or k == 'small' or k == 'nameds' or k == 'auto' or k == 'panel' then O[k] = v == 'true'
+            elseif k == 'solid' then O.solid = math.max(.3, math.min(1, tonumber(v) or O.solid))
             elseif k == 'gap' then O.gap = tonumber(v) or O.gap
             elseif k == 'top' then O.top = tonumber(v) or O.top
             elseif k == 'keep' then O.keep = math.max(0, tonumber(v) or O.keep)
@@ -1162,6 +1164,144 @@ local COLOR = {                             -- red, green, blue, each 0 to 1
     MAG = { 1.0, .42, .35 }, ENC = { .92, .50, 1.0 }, BST = { .75, .72, .35 }, BER = { .95, .22, .18 },
 }
 local bor = (bit32 or require('bit')).bor
+
+-- Looks. Colors are web colors. To add one, copy a block, change it, and put its name in ORDER.
+--   bg = background, or four of them (top left, top right, bottom right, bottom left) for a fade
+--   edge = border, round = its corners, bars = corners of the bars, double = second border, grain = stone pattern, fade = bars fade in
+local TH = { ORDER = { 'gold', 'glass', 'ember', 'stone', 'plain' } }
+TH.gold = { name = 'Gold trim', bg = '16191e', edge = 'c9a24a', round = 6, bars = 3, double = true,
+    text = 'e8e4da', hi = 'f0c070', dim = 'a8a296', line = '554730', on = '2a2e38', off = '0d1013', trim = '8a6d30', track = '0a0c0f', bad = 'ff7060' }
+TH.glass = { name = 'Night glass', bg = { '1c2a45', '18243c', '0a1019', '0e1626' }, edge = '47638f', round = 11, bars = 8, fade = true,
+    text = 'e8f0ff', hi = '8fd0ff', dim = '9fb2d0', line = '2f4467', on = '2f5f96', off = '14203a', trim = '47638f', track = '080e19', bad = 'ff7a70' }
+TH.ember = { name = 'Ember', bg = { '1c0f0d', '5a2212', '1a0e0d', '3c140d' }, edge = 'd0592a', round = 8, bars = 5, fade = true,
+    text = 'ffe9dc', hi = 'ffb064', dim = 'dba48c', line = '61271a', on = '8f3618', off = '2a1310', trim = 'a5482a', track = '120706', bad = 'ff9a80' }
+TH.stone = { name = 'Carved stone', bg = { '45433d', '45433d', '2a2926', '2a2926' }, edge = 'b8923f', round = 3, bars = 1, grain = true, thick = 2,
+    text = 'f0e6cf', hi = 'f2cd72', dim = 'c9bda0', line = '6d5f40', on = '6d5422', off = '24221e', trim = '8a6d30', track = '1a1815', bad = 'ff8068' }
+do
+    local function rgb(h) return { tonumber(h:sub(1, 2), 16) / 255, tonumber(h:sub(3, 4), 16) / 255, tonumber(h:sub(5, 6), 16) / 255 } end
+    for _, k in ipairs(TH.ORDER) do
+        local t = TH[k]
+        if t then
+            for _, c in ipairs({ 'edge', 'text', 'hi', 'dim', 'line', 'on', 'off', 'trim', 'track', 'bad' }) do t[c] = rgb(t[c]) end
+            local b = t.bg
+            t.bg = type(b) == 'table' and { rgb(b[1]), rgb(b[2]), rgb(b[3]), rgb(b[4]) } or { rgb(b), rgb(b), rgb(b), rgb(b) }
+        end
+    end
+    function TH.now() if not TH.off then return TH[O.theme] or O.theme ~= 'plain' and TH.gold or nil end end   -- nil = the plain look
+    local function u32(c, a) return IM_COL32(math.floor(c[1] * 255 + .5), math.floor(c[2] * 255 + .5), math.floor(c[3] * 255 + .5), math.floor((a or 1) * 255 + .5)) end
+    TH.u32 = u32
+    -- a box with round corners whose color runs between its four corners: a, b, c, d = top left, top right, bottom right, bottom left
+    function TH.box(list, x1, y1, x2, y2, round, a, b, c, d, alpha)
+        local w, h = x2 - x1, y2 - y1
+        if w < 1 or h < 1 then return end
+        local k = math.floor(math.min(round, w / 2, h / 2))
+        if a == b and b == c and c == d then list:AddRectFilled(ImVec2(x1, y1), ImVec2(x2, y2), u32(a, alpha), k); return end
+        local function at(u, v)
+            local z = {}
+            for i = 1, 3 do z[i] = (a[i] * (1 - u) + b[i] * u) * (1 - v) + (d[i] * (1 - u) + c[i] * u) * v end
+            return u32(z, alpha)
+        end
+        local function part(px, py, qx, qy)
+            if qx <= px or qy <= py then return end
+            local u1, u2, v1, v2 = (px - x1) / w, (qx - x1) / w, (py - y1) / h, (qy - y1) / h
+            list:AddRectFilledMultiColor(ImVec2(px, py), ImVec2(qx, qy), at(u1, v1), at(u2, v1), at(u2, v2), at(u1, v2))
+        end
+        if k > 0 then                       -- 16, 32, 128, 64: round only the top left, top right, bottom right, bottom left
+            list:AddRectFilled(ImVec2(x1, y1), ImVec2(x1 + k, y1 + k), at(0, 0), k, 16)
+            list:AddRectFilled(ImVec2(x2 - k, y1), ImVec2(x2, y1 + k), at(1, 0), k, 32)
+            list:AddRectFilled(ImVec2(x2 - k, y2 - k), ImVec2(x2, y2), at(1, 1), k, 128)
+            list:AddRectFilled(ImVec2(x1, y2 - k), ImVec2(x1 + k, y2), at(0, 1), k, 64)
+            part(x1 + k, y1, x2 - k, y1 + k)
+            part(x1 + k, y2 - k, x2 - k, y2)
+        end
+        part(x1, y1 + k, x2, y2 - k)
+    end
+    function TH.back(t)                     -- the whole window: background, pattern, borders
+        local x, y = ImGui.GetWindowPos()
+        local w, h = ImGui.GetWindowSize()
+        local list, g = ImGui.GetWindowDrawList(), t.double and 3 or 0
+        list:PushClipRect(ImVec2(x, y), ImVec2(x + w, y + h), false)
+        local ok, err = pcall(function()
+            local x1, y1, x2, y2 = x + g, y + g, x + w - g, y + h - g
+            TH.box(list, x1, y1, x2, y2, t.round, t.bg[1], t.bg[2], t.bg[3], t.bg[4], O.solid)
+            if t.grain then
+                local dark, light = u32({ 0, 0, 0 }, .10 * O.solid), u32({ 1, 1, 1 }, .035 * O.solid)
+                list:PushClipRect(ImVec2(x1 + 1, y1 + 1), ImVec2(x2 - 1, y2 - 1), true)
+                for i = -h, w, 11 do
+                    list:AddLine(ImVec2(x1 + i, y2), ImVec2(x1 + i + h * .45, y1), dark)
+                    list:AddLine(ImVec2(x1 + i + 2, y2), ImVec2(x1 + i + 2 + h * .45, y1), light)
+                end
+                list:PopClipRect()
+            end
+            for i = 0, (t.thick or 1) - 1 do list:AddRect(ImVec2(x1 + i, y1 + i), ImVec2(x2 - i, y2 - i), u32(t.edge), t.round) end
+            if t.double then list:AddRect(ImVec2(x, y), ImVec2(x + w, y + h), u32(t.edge), 0) end
+        end)
+        list:PopClipRect()
+        if not ok then error(err, 0) end
+    end
+    function TH.bar(t, part, w, h, c, text)  -- one bar, with its number at the right end
+        local x, y = ImGui.GetCursorScreenPos()
+        if w <= 0 then w = math.max(20, (ImGui.GetContentRegionAvail())) end
+        local list = ImGui.GetWindowDrawList()
+        local full, soft = { c[1] * .62, c[2] * .62, c[3] * .62 }, { c[1] * .26, c[2] * .26, c[3] * .26 }
+        TH.box(list, x, y, x + w, y + h, t.bars, t.track, t.track, t.track, t.track, .9)
+        local fill = math.floor(w * math.max(0, math.min(1, part)) + .5)
+        if fill >= 2 then
+            local k = math.floor(math.min(t.bars, h / 2))
+            if t.fade and fill > 4 * k then      -- solid round ends, fading in between them
+                list:AddRectFilled(ImVec2(x, y), ImVec2(x + k, y + h), u32(soft), k, 80)
+                list:AddRectFilled(ImVec2(x + fill - k, y), ImVec2(x + fill, y + h), u32(full), k, 160)
+                list:AddRectFilledMultiColor(ImVec2(x + k, y), ImVec2(x + fill - k, y + h), u32(soft), u32(full), u32(full), u32(soft))
+            else TH.box(list, x, y, x + fill, y + h, t.bars, full, full, full, full, 1) end
+        end
+        local tw, th = ImGui.CalcTextSize(text)
+        local tx, ty = math.floor(x + w - tw - 6), math.floor(y + (h - th) / 2)
+        list:AddText(ImVec2(tx + 1, ty + 1), u32({ 0, 0, 0 }, .85), text)
+        list:AddText(ImVec2(tx, ty), u32({ 1, 1, 1 }), text)
+        ImGui.Dummy(w, h)
+    end
+    function TH.dress(t)                    -- colors and shapes for buttons, lists and so on; returns how to take them off again
+        local nc, nv = 0, 0
+        local function col(i, c, a) if i and pcall(ImGui.PushStyleColor, i, c[1], c[2], c[3], a or 1) then nc = nc + 1 end end
+        local function var(i, x, y)
+            if not i then return end
+            local ok
+            if y then ok = pcall(ImGui.PushStyleVar, i, x, y) else ok = pcall(ImGui.PushStyleVar, i, x) end
+            if ok then nv = nv + 1 end
+        end
+        local C, S = ImGuiCol, ImGuiStyleVar or {}
+        local lit = { math.min(1, t.on[1] * 1.35 + .03), math.min(1, t.on[2] * 1.35 + .03), math.min(1, t.on[3] * 1.35 + .03) }
+        col(C.Text, t.text); col(C.TextDisabled, t.dim)
+        col(C.WindowBg, t.bg[1], 0); col(C.ChildBg, t.bg[1], 0); col(C.PopupBg, t.off, .98)
+        col(C.Border, t.trim, .9); col(C.Separator, t.line)
+        col(C.FrameBg, t.off); col(C.FrameBgHovered, t.on); col(C.FrameBgActive, t.on)
+        col(C.Button, t.off); col(C.ButtonHovered, t.on); col(C.ButtonActive, lit)
+        col(C.Header, t.on); col(C.HeaderHovered, t.on, .8); col(C.HeaderActive, lit)
+        col(C.CheckMark, t.hi); col(C.SliderGrab, t.trim); col(C.SliderGrabActive, t.hi)
+        col(C.TableHeaderBg, t.off); col(C.TableBorderLight, t.line, .6); col(C.TableBorderStrong, t.line)
+        col(C.TableRowBg, t.off, 0); col(C.TableRowBgAlt, { 1, 1, 1 }, .025)
+        col(C.ScrollbarBg, t.off, .5); col(C.ScrollbarGrab, t.trim, .8); col(C.ScrollbarGrabHovered, t.trim); col(C.ScrollbarGrabActive, t.hi)
+        col(C.ResizeGrip, t.trim, 0); col(C.ResizeGripHovered, t.trim, .6); col(C.ResizeGripActive, t.hi)
+        var(S.WindowPadding, t.double and 13 or 11, t.double and 11 or 9); var(S.WindowBorderSize, 0); var(S.WindowRounding, t.round)
+        var(S.FramePadding, 7, 3); var(S.FrameRounding, math.min(5, t.bars)); var(S.FrameBorderSize, 1)
+        var(S.ItemSpacing, 6, 5); var(S.CellPadding, 4, 2); var(S.PopupRounding, math.min(5, t.bars)); var(S.PopupBorderSize, 1)
+        var(S.ScrollbarSize, 11); var(S.ScrollbarRounding, t.bars)
+        return function()
+            if nv > 0 then ImGui.PopStyleVar(nv) end
+            if nc > 0 then ImGui.PopStyleColor(nc) end
+        end
+    end
+    function TH.width(text) local w = ImGui.CalcTextSize(text); return w end
+    function TH.head(t, text, right)        -- a thin line, a gold heading, and maybe something at the right end
+        ImGui.Spacing()
+        ImGui.Separator()
+        ImGui.TextColored(t.hi[1], t.hi[2], t.hi[3], 1, text)
+        if right then
+            ImGui.SameLine(math.max(80, ImGui.GetCursorPosX() + (ImGui.GetContentRegionAvail()) - TH.width(right)))
+            ImGui.TextUnformatted(right)
+        end
+    end
+end
 local function clicked() return ImGui.IsItemClicked() end
 
 -- Everything opened while drawing is noted here. If something fails halfway, it all gets closed again,
@@ -1181,61 +1321,61 @@ local function safely(f)
 end
 
 local openDeath, options, hovered = nil, false, 0
-local function drawOptions()
+local CTL = {}                              -- each option by itself, so every look can lay them out its own way
+function CTL.pick(id, w, now, list, name, set)
+    ImGui.SetNextItemWidth(w)
+    if not combo('##' .. id, name(now)) then return end
+    for _, x in ipairs(list) do
+        ImGui.Selectable(name(x) .. '##' .. id, x == now)
+        if clicked() then set(x) end
+    end
+    shut()
+end
+function CTL.check(text, key, after)
+    local v = ImGui.Checkbox(text, O[key])
+    if v ~= O[key] then O[key] = v; want.save = true; if after then after() end end
+end
+function CTL.chan(w) CTL.pick('chan', w, O.chan, CHANS, tostring, function(x) O.chan = x; want.save = true end) end
+function CTL.top(w) CTL.pick('top', w, O.top, TOPS, topName, function(x) O.top = x; want.save = true end) end
+function CTL.keep(w) CTL.pick('keep', w, O.keep, KEEPS, keepName, setKeep) end
+function CTL.theme(w)
+    CTL.pick('theme', w, O.theme, TH.ORDER, function(k) return TH[k] and TH[k].name or 'Plain' end, function(k) O.theme, TH.off = k, nil; want.save = true end)
+end
+function CTL.second(w)
+    local names = {}
+    for n in pairs(group) do if n ~= ME then names[#names + 1] = n end end
+    table.sort(names)
+    table.insert(names, 1, '')
+    CTL.pick('second', w, O.second, names, function(n) return n == '' and 'none' or n:match('eqlog_(%a+)_') or n end, function(n) want.second = n end)
+end
+function CTL.only() CTL.check('Group only', 'only', function() dirty = true end) end
+local function drawOptions()                -- the plain look: all of it in the window
     if ImGui.Button('Check for update') then want.update = true end
-    ImGui.SameLine()
-    local auto = ImGui.Checkbox('Update by itself', O.auto)
-    if auto ~= O.auto then O.auto = auto; want.save = true end
-    ImGui.TextUnformatted('Post to')
-    ImGui.SameLine()
-    ImGui.SetNextItemWidth(75)
-    if combo('##chan', O.chan) then
-        for _, c in ipairs(CHANS) do
-            ImGui.Selectable(c, c == O.chan)
-            if clicked() then O.chan = c; want.save = true end
-        end
-        shut()
-    end
-    ImGui.SameLine()
-    ImGui.TextUnformatted('Show')
-    ImGui.SameLine()
-    ImGui.SetNextItemWidth(75)
-    if combo('##top', topName(O.top)) then
-        for _, n in ipairs(TOPS) do
-            ImGui.Selectable(topName(n), n == O.top)
-            if clicked() then O.top = n; want.save = true end
-        end
-        shut()
-    end
-    ImGui.TextUnformatted('Second log')
-    ImGui.SameLine()
-    ImGui.SetNextItemWidth(120)
-    if combo('##second', O.second == '' and 'none' or O.second:match('eqlog_(%a+)_') or O.second) then
-        ImGui.Selectable('none', O.second == '')
-        if clicked() then want.second = '' end
-        local names = {}
-        for n in pairs(group) do if n ~= ME then names[#names + 1] = n end end
-        table.sort(names)
-        for _, n in ipairs(names) do
-            ImGui.Selectable(n .. '##second', n == O.second)
-            if clicked() then want.second = n end
-        end
-        shut()
-    end
-    ImGui.SameLine()
-    ImGui.TextUnformatted('Small box keeps a fight')
-    ImGui.SameLine()
-    ImGui.SetNextItemWidth(90)
-    if combo('##keep', keepName(O.keep)) then
-        for _, n in ipairs(KEEPS) do
-            ImGui.Selectable(keepName(n), n == O.keep)
-            if clicked() then setKeep(n) end
-        end
-        shut()
-    end
-    ImGui.SameLine()
-    local only = ImGui.Checkbox('Group only', O.only)
-    if only ~= O.only then O.only = only; want.save = true; dirty = true end
+    ImGui.SameLine(); CTL.check('Update by itself', 'auto')
+    ImGui.SameLine(); ImGui.TextUnformatted('Theme'); ImGui.SameLine(); CTL.theme(110)
+    ImGui.TextUnformatted('Post to'); ImGui.SameLine(); CTL.chan(75)
+    ImGui.SameLine(); ImGui.TextUnformatted('Show'); ImGui.SameLine(); CTL.top(75)
+    ImGui.TextUnformatted('Second log'); ImGui.SameLine(); CTL.second(120)
+    ImGui.SameLine(); ImGui.TextUnformatted('Small box keeps a fight'); ImGui.SameLine(); CTL.keep(90)
+    ImGui.SameLine(); CTL.only()
+end
+function CTL.window(t)                      -- the other looks: a little window of its own
+    local function row(text, f) ImGui.AlignTextToFramePadding(); ImGui.TextUnformatted(text); ImGui.SameLine(105); f(120) end
+    ImGui.TextColored(t.hi[1], t.hi[2], t.hi[3], 1, 'Options')
+    ImGui.SameLine(207); if ImGui.Button('x##options') then options = false end
+    TH.head(t, 'Logs'); row('Second log', CTL.second)
+    TH.head(t, 'Showing'); row('Names', CTL.top); CTL.only()
+    TH.head(t, 'Small box'); row('Keep a fight', CTL.keep); CTL.check('Panel behind it', 'panel')
+    TH.head(t, 'Chat'); row('Post to', CTL.chan)
+    TH.head(t, 'Look'); row('Theme', CTL.theme)
+    row('Solid', function(w)
+        ImGui.SetNextItemWidth(w)
+        local v = ImGui.SliderFloat('##solid', O.solid * 100, 30, 100, '%.0f%%')
+        v = math.floor(v + .5) / 100
+        if math.abs(v - O.solid) > .004 then O.solid = math.max(.3, math.min(1, v)); want.save = true end
+    end)
+    TH.head(t, 'Updates', 'version ' .. VERSION); CTL.check('Update by itself', 'auto')
+    if ImGui.Button('Check now') then want.update = true end
 end
 
 local PLAIN = { .75, .75, .75 }             -- class not known
@@ -1250,6 +1390,8 @@ end
 
 local function bar(r, w, h, n)
     local c = colorOf(r)                    -- darker than the name, so the number on it stays easy to read
+    local t = TH.now()
+    if t then TH.bar(t, r.dmg / math.max(1, V.best), w, h or 18, c, short(n or r.dps)); return end
     ImGui.PushStyleColor(ImGuiCol.PlotHistogram, c[1] * .55, c[2] * .55, c[3] * .55, 1)
     opens(true, popColor)
     ImGui.ProgressBar(r.dmg / V.best, w, h or 18, short(n or r.dps))
@@ -1257,8 +1399,10 @@ local function bar(r, w, h, n)
 end
 
 local function drawAbilities(r)
-    ImGui.Separator()
-    ImGui.TextColored(1, .85, .4, 1, V.mode == 'damage' and string.format('%s: %s damage, hitting %.0f%% of the time', r.name, short(r.dmg), 100 * r.active)
+    local t = TH.now()
+    if t then TH.head(t, r.name) else ImGui.Separator() end
+    local gold = t and t.dim or { 1, .85, .4 }
+    ImGui.TextColored(gold[1], gold[2], gold[3], 1, V.mode == 'damage' and string.format('%s: %s damage, hitting %.0f%% of the time', r.name, short(r.dmg), 100 * r.active)
         or string.format('%s: %s %s', r.name, short(r.dmg), MODE[V.mode].word))
     ImGui.SameLine()
     if ImGui.Button('Post abilities') then want.post, want.who = true, r.name end
@@ -1353,7 +1497,7 @@ local function drawDeaths()
                     if e.cast then ImGui.TextColored(1, .85, .35, 1, string.format('%s casts %s', e.src, e.what))
                     else ImGui.TextUnformatted(string.format('%s: %s', e.src, e.what)) end
                     ImGui.TableNextColumn()
-                    if e.hit then ImGui.TextColored(1, .45, .4, 1, '-' .. short(e.n)) elseif e.heal then ImGui.TextColored(.45, 1, .5, 1, '+' .. short(e.n)) end
+                    if e.hit then local b = TH.now() and TH.now().bad or { 1, .45, .4 }; ImGui.TextColored(b[1], b[2], b[3], 1, '-' .. short(e.n)) elseif e.heal then ImGui.TextColored(.45, 1, .5, 1, '+' .. short(e.n)) end
                 end
                 shut()
             end
@@ -1387,12 +1531,99 @@ local function drawFights()                 -- the list of fights, newest first
             ImGui.TableNextColumn(); ImGui.TextUnformatted(clock(x.secs))
             ImGui.TableNextColumn(); ImGui.TextUnformatted(short(x.dmg))
             ImGui.TableNextColumn(); ImGui.TextUnformatted(short(x.dmg / x.secs))
-            ImGui.TableNextColumn(); if x.deaths > 0 then ImGui.TextColored(1, .4, .35, 1, tostring(x.deaths)) end
+            ImGui.TableNextColumn(); if x.deaths > 0 then local b = TH.now() and TH.now().bad or { 1, .4, .35 }; ImGui.TextColored(b[1], b[2], b[3], 1, tostring(x.deaths)) end
         end
         shut()
     end
     if #V.list == 0 then ImGui.TextUnformatted(O.nameds and 'No nameds yet' or 'No fights yet') end
     shut()
+end
+local function mobList()                    -- all mobs in the fight, or one
+    if not ((#V.mobs > 1 or pickMob) and (V.mode == 'damage' or V.mode == 'tanking')) then return end
+    ImGui.SetNextItemWidth(-1)
+    if not combo('##mob', pickMob or string.format('All %d mobs', #V.mobs)) then return end
+    ImGui.Selectable('All mobs', pickMob == nil)
+    if clicked() then want.mob = false end
+    for _, m in ipairs(V.mobs) do
+        ImGui.Selectable(m.text .. '##' .. m.name, m.name == pickMob)
+        if clicked() then want.mob = m.name end
+    end
+    shut()
+end
+local function nameCell(r, i)
+    local c = colorOf(r)
+    ImGui.PushStyleColor(ImGuiCol.Text, c[1], c[2], c[3], 1)
+    opens(true, popColor)
+    ImGui.Selectable(label(r, i) .. (r.known and '' or ' ?') .. '##row' .. r.name, open1 == r.name)
+    shut()
+    if clicked() then open1 = open1 ~= r.name and r.name or nil end
+end
+local function endChild() ImGui.EndChild() end
+local function drawThemed(t)                -- title row, tabs, fight, bars, and a line along the bottom
+    local M, deaths, right = MODE[V.mode], V.mode == 'deaths', ImGui.GetWindowWidth() - (t.double and 13 or 11)
+    ImGui.AlignTextToFramePadding()
+    ImGui.TextColored(t.hi[1], t.hi[2], t.hi[3], 1, 'LazDPS')
+    local list, w = {}, 0                   -- from the right end
+    if U.ready then list[#list + 1] = 'Update to ' .. U.ready.version .. '###update' end
+    for _, b in ipairs({ 'Post', 'Small', 'Options', 'x' }) do list[#list + 1] = b end
+    for i, b in ipairs(list) do w = w + TH.width((b:gsub('###.*', ''))) + 14 + (i > 1 and 4 or 0) end
+    ImGui.SameLine(math.max(70, right - w))
+    for i, b in ipairs(list) do
+        if i > 1 then ImGui.SameLine(0, 4) end
+        local hot = b:find('^Update') ~= nil
+        if hot then ImGui.PushStyleColor(ImGuiCol.Text, .4, 1, .5, 1); opens(true, popColor) end
+        if ImGui.Button(b) then
+            if hot then want.update = true elseif b == 'Post' then want.post = true elseif b == 'Small' then want.small = true
+            elseif b == 'Options' then options = not options else shown = false; say('Hidden. Type /ldps to show it again.') end
+        end
+        if hot then shut() end
+    end
+    for i, m in ipairs(MODES) do
+        if i > 1 then ImGui.SameLine(0, 3) end
+        local on, c = m == O.mode, m == O.mode and t.hi or t.dim
+        ImGui.PushStyleColor(ImGuiCol.Text, c[1], c[2], c[3], 1); opens(true, popColor)
+        c = on and t.on or t.off
+        ImGui.PushStyleColor(ImGuiCol.Button, c[1], c[2], c[3], 1); opens(true, popColor)
+        if ImGui.Button(MODE[m].name) then setMode(m) end
+        shut(); shut()
+    end
+    if ImGui.Button('<') then want.step = -1 end
+    ImGui.SameLine(0, 3); if ImGui.Button('>') then want.step = 1 end
+    ImGui.SameLine(0, 3)
+    drawFights()
+    mobList()
+    TH.head(t, V.title, deaths and string.format('%d death%s   %s', #(V.deaths or {}), #(V.deaths or {}) == 1 and '' or 's', clock(V.secs))
+        or string.format('%s   %s %s   %s', short(V.total), short(V.dps), M.per, clock(V.secs)))
+    ImGui.BeginChild('##body', 0, -(ImGui.GetTextLineHeight() + 12))   -- this part scrolls; the line under it stays put
+    opens(true, endChild)
+    if deaths then drawDeaths()
+    else
+        local more = 0
+        if grid('##dps', 3, 0) then
+            ImGui.TableSetupColumn('Name', ImGuiTableColumnFlags.WidthFixed, 130)
+            ImGui.TableSetupColumn(M.per, ImGuiTableColumnFlags.WidthStretch)
+            ImGui.TableSetupColumn(M.col, ImGuiTableColumnFlags.WidthFixed, 52)
+            more = eachRow(nil, function(r, i)
+                ImGui.TableNextRow()
+                ImGui.TableNextColumn(); nameCell(r, i)
+                ImGui.TableNextColumn(); bar(r, -1, ImGui.GetTextLineHeight() + 2)
+                ImGui.TableNextColumn(); ImGui.TextUnformatted(short(r.dmg))
+            end)
+            shut()
+        end
+        if more > 0 then ImGui.TextColored(t.dim[1], t.dim[2], t.dim[3], 1, string.format('and %d more, counted in the total', more)) end
+        if V.mode == 'damage' and (V.other or 0) > 0 then ImGui.TextColored(t.dim[1], t.dim[2], t.dim[3], 1, 'Not counted (mobs or charmed pets hitting mobs): ' .. short(V.other)) end
+        for _, r in ipairs(V.rows) do if r.name == open1 then drawAbilities(r) end end
+    end
+    shut()
+    ImGui.Separator()
+    local foot = R.goal and 'Reading old fights...' or seek and 'Asking ' .. seek[1] .. ' for a log...' or two and ME .. ' + ' .. two.who or ME
+    ImGui.TextColored(t.dim[1], t.dim[2], t.dim[3], 1, foot)
+    if two and (V.filled or 0) > 0 then
+        foot = string.format('only %s saw: %s', two.who, short(V.filled))
+        ImGui.SameLine(math.max(120, right - TH.width(foot)))
+        ImGui.TextColored(t.dim[1], t.dim[2], t.dim[3], 1, foot)
+    end
 end
 local function drawFull()
     if U.ready then
@@ -1411,18 +1642,7 @@ local function drawFull()
     if two then
         ImGui.TextColored(.6, .8, 1, 1, string.format('Logs: %s + %s%s', ME, two.who, (V.filled or 0) > 0 and string.format('   %s of this fight only %s saw', short(V.filled), two.who) or ''))
     elseif seek then ImGui.TextColored(.6, .8, 1, 1, 'Asking ' .. seek[1] .. ' for a log...') end
-    if (#V.mobs > 1 or pickMob) and (V.mode == 'damage' or V.mode == 'tanking') then
-        ImGui.SetNextItemWidth(-1)
-        if combo('##mob', pickMob or string.format('All %d mobs', #V.mobs)) then
-            ImGui.Selectable('All mobs', pickMob == nil)
-            if clicked() then want.mob = false end
-            for _, m in ipairs(V.mobs) do
-                ImGui.Selectable(m.text .. '##' .. m.name, m.name == pickMob)
-                if clicked() then want.mob = m.name end
-            end
-            shut()
-        end
-    end
+    mobList()
     ImGui.TextColored(V.live and .4 or .8, V.live and 1 or .8, V.live and .5 or .8, 1, V.title)
     local M, deaths = MODE[V.mode], V.mode == 'deaths'
     if deaths then ImGui.TextUnformatted(string.format('%d death%s    %s', #(V.deaths or {}), #(V.deaths or {}) == 1 and '' or 's', clock(V.secs)))
@@ -1442,12 +1662,7 @@ local function drawFull()
         more = eachRow(nil, function(r, i)
             ImGui.TableNextRow()
             ImGui.TableNextColumn()
-            local c = colorOf(r)
-            ImGui.PushStyleColor(ImGuiCol.Text, c[1], c[2], c[3], 1)
-            opens(true, popColor)
-            ImGui.Selectable(label(r, i) .. (r.known and '' or ' ?') .. '##row' .. r.name, open1 == r.name)
-            shut()
-            if clicked() then open1 = open1 ~= r.name and r.name or nil end
+            nameCell(r, i)
             ImGui.TableNextColumn(); bar(r, -1)
             ImGui.TableNextColumn(); ImGui.TextUnformatted(string.format('%.0f%%', 100 * r.share))
             ImGui.TableNextColumn(); ImGui.TextUnformatted(short(r.dmg))
@@ -1461,16 +1676,17 @@ end
 
 -- With no background behind it, text gets a black edge so it can be read over anything
 local edges = true
-local function edge(text)
+local function edge(text, down)
     if not edges then return end
     edges = pcall(function()
         local x, y = ImGui.GetCursorScreenPos()
         if type(x) ~= 'number' then x, y = x.x, x.y end
+        y = y + (down or 0)
         local list, black = ImGui.GetWindowDrawList(), IM_COL32(0, 0, 0, 255)
         for _, o in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 }, { 1, 1 } }) do list:AddText(ImVec2(x + o[1], y + o[2]), black, text) end
     end)
 end
-local function edged(c, text) edge(text); ImGui.TextColored(c[1], c[2], c[3], 1, text) end
+local function edged(c, text, down) edge(text, down); ImGui.TextColored(c[1], c[2], c[3], 1, text) end
 
 local function drawAlerts()
     while alerts[1] and (#alerts > 3 or os.time() - alerts[1].ts > 15) do table.remove(alerts, 1) end
@@ -1508,14 +1724,15 @@ local function drawSmall()
         for i = math.max(1, #list - 7), #list do edged(colorOf(list[i]), string.format('%s %s: %s', clock(list[i].at), list[i].name, list[i].d.by)) end
     elseif #V.rows == 0 then edged(PLAIN, R.goal and string.format('LazDPS: starting... %d%%', starting()) or 'LazDPS: waiting for a fight')
     else
-        edged(V.live and { .4, 1, .5 } or { .85, .85, .85 }, string.format('%s  %s', V.title, clock(V.secs)))
+        edged(V.live and { .4, 1, .5 } or TH.now() and TH.now().hi or { .85, .85, .85 }, string.format('%s  %s', V.title, clock(V.secs)))
         edged({ 1, 1, 1 }, string.format('%s %s   %s %s', short(V.total), MODE[V.mode].word, short(V.dps), MODE[V.mode].per))
     end
     ImGui.PushStyleColor(ImGuiCol.FrameBg, 0, 0, 0, .35)   -- the empty part of a bar
     opens(true, popColor)
     eachRow(20, function(r, i)
         bar(r, 90 * O.scale, 18 * O.scale, r.dmg)
-        ImGui.SameLine(); edged(colorOf(r), label(r, i) .. '  ' .. short(r.dps))
+        ImGui.SameLine()                    -- next to MacroQuest's own bar, text sits a few pixels lower
+        edged(colorOf(r), label(r, i) .. '  ' .. short(r.dps), not TH.now() and try(function() return ImGui.GetStyle().FramePadding.y end, 3) or 0)
     end)
     shut()
     drawAlerts()
@@ -1541,24 +1758,46 @@ end
 
 local function draw()
     if not shown then return end
-    local small = O.small and not broken
+    local small, t = O.small and not broken, not broken and TH.now() or nil
+    local undress = t and TH.dress(t)
     ImGui.SetNextWindowSize(480, 420, ImGuiCond.FirstUseEver)
-    local vis
-    if small then shown, vis = ImGui.Begin('LazDPS small###lazdps_small', shown, bor(ImGuiWindowFlags.NoTitleBar, ImGuiWindowFlags.AlwaysAutoResize, ImGuiWindowFlags.NoFocusOnAppearing,
-        mq.gettime() < hovered and 0 or ImGuiWindowFlags.NoBackground or 0))
+    local vis, x, y, w
+    if small then
+        local plate = mq.gettime() < hovered or t and O.panel   -- something behind it?
+        shown, vis = ImGui.Begin('LazDPS small###lazdps_small', shown, bor(ImGuiWindowFlags.NoTitleBar, ImGuiWindowFlags.AlwaysAutoResize, ImGuiWindowFlags.NoFocusOnAppearing,
+            plate and not t and 0 or ImGuiWindowFlags.NoBackground or 0))
+        if vis and t and plate then safely(function() TH.back(t) end) end
+    elseif t then
+        shown, vis = ImGui.Begin('LazDPS###lazdps', shown, bor(ImGuiWindowFlags.NoTitleBar, ImGuiWindowFlags.NoScrollbar, ImGuiWindowFlags.NoBackground or 0))
     else shown, vis = ImGui.Begin('LazDPS ' .. VERSION .. ' - ' .. ME .. '###lazdps', shown) end
+    local function failed(err)
+        if t then TH.off = true elseif broken then shown = false else broken = err end   -- the theme, then the plain window, then nothing
+        want.broken = err
+    end
     if vis then                             -- nothing in here can get past safely(), so End always runs
         local err = safely(function()
+            if t and not small then
+                TH.back(t)
+                x, y = ImGui.GetWindowPos()
+                w = ImGui.GetWindowWidth()
+            end
             if R.note then ImGui.TextUnformatted(R.note)
-            elseif R.goal and not small then ImGui.TextUnformatted('Reading old fights...') end
-            if broken then drawPlain() elseif small then drawSmall() else drawFull() end
+            elseif R.goal and not small and not t then ImGui.TextUnformatted('Reading old fights...') end
+            if broken then drawPlain() elseif small then drawSmall() elseif t then drawThemed(t) else drawFull() end
         end)
-        if err then
-            if broken then shown = false else broken = err end   -- even the plain window failed: hide it
-            want.broken = err
-        end
+        if err then failed(err) end
     end
     ImGui.End()
+    if t and options and not small and x then
+        ImGui.SetNextWindowPos(x + w + 6, y, ImGuiCond.FirstUseEver)
+        local _, seen = ImGui.Begin('LazDPS options###lazdps_options', true, bor(ImGuiWindowFlags.NoTitleBar, ImGuiWindowFlags.AlwaysAutoResize, ImGuiWindowFlags.NoBackground or 0))
+        if seen then
+            local err = safely(function() TH.back(t); CTL.window(t) end)
+            if err then failed(err) end
+        end
+        ImGui.End()
+    end
+    if undress then undress() end
 end
 
 -- ------------------------------------------------------------ who is who, asked from the game now and then
@@ -1672,9 +1911,13 @@ mq.bind('/ldps', function(a, b, c, ...)
     elseif a == 'second' then want.second = table.concat({ b or '', c, ... }, ' ')
     elseif a == 'load' and tonumber(b) then want.load = math.max(1, math.min(500, tonumber(b)))
     elseif a == 'log' and b then O.log = table.concat({ b, c, ... }, ' '); saveOptions(); want.load = 'start'
+    elseif a == 'theme' then
+        local k = tostring(b or ''):lower()
+        if k == 'plain' or type(TH[k]) == 'table' and TH[k].name then O.theme, TH.off = k, nil; saveOptions(); say('Theme: %s.', TH[k] and TH[k].name or 'Plain')
+        else say('Themes: %s', table.concat(TH.ORDER, ', ')) end
     elseif a == 'update' then want.update = true
     elseif a == 'stop' then running = false
-    else say('/ldps, damage, healing, tanking, deaths, post [group|raid|guild|say], small, pet <pet> <owner>, top <number or all>, keep <seconds or next>, second <name or off>, scale <0.7 to 3>, gap <seconds>, load <MB>, log <file>, update, stop') end
+    else say('/ldps, damage, healing, tanking, deaths, post [group|raid|guild|say], small, pet <pet> <owner>, top <number or all>, keep <seconds or next>, second <name or off>, scale <0.7 to 3>, gap <seconds>, load <MB>, log <file>, theme <name>, update, stop') end
 end)
 
 look()
@@ -1741,7 +1984,7 @@ while running do
         elseif want.update then say('Looking for an update...'); U.check(true) end
         want.update = nil
     end
-    if want.broken then say(shown and '\ayUsing the plain window, because: %s' or '\arWindow hidden, because: %s', want.broken); want.broken = nil end
+    if want.broken then say(shown and '\ayUsing a simpler window, because: %s' or '\arWindow hidden, because: %s', want.broken); want.broken = nil end
     if t >= nextLook then nextLook = t + 3000; look() end
     if hideAt and os.time() >= hideAt then dirty = true end
     if dirty and t >= nextBuild then nextBuild = t + 500; dirty = false; build() end
