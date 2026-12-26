@@ -32,6 +32,7 @@ It turns that character's log on by itself. Run it on one character only.
 | `/ldps top 10` | how many names to show |
 | `/ldps second Bob` | add Bob's log (`off` for one log) |
 | `/ldps pet Fluffy Bob` | Fluffy is Bob's pet |
+| `/ldps pet Big Fluffy Bob` | same, for a pet with two names |
 | `/ldps gap 4` | quiet seconds that end a fight (normally 10) |
 | `/ldps load 50` | read back further, in MB of log |
 | `/ldps update` | look for a new version |

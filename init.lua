@@ -2,7 +2,7 @@
   LazDPS - in-game damage, healing, tanking and death meter for Project Lazarus. Runs on ONE character, best on the tank.
 
   Install : put the whole folder in your MacroQuest lua folder. It runs by the folder's name.
-  Run     : /lua run lazdps-main       (or /lua run lazdps-main small, to start as the little box)
+  Run     : /lua run lazdps            (or /lua run lazdps small, to start as the little box)
   It reads that character's own EQ log as it is written, so nobody else needs logging or a script.
   It never targets, casts or moves. It only talks in chat when you press Post.
 
@@ -28,7 +28,7 @@
             /ldps scale 1.5       size of the small box, 0.7 to 3 (the - and + on it do the same)
             /ldps keep 30         seconds the small box keeps a fight after the mob dies (or: keep next, until the next fight)
             /ldps top 5           how many names to show and post, 1 to 72 (or: top all)
-            /ldps pet Fluffy Bob  say whose pet a named pet is (remembered)
+            /ldps pet Fluffy Bob  say whose pet a named pet is (remembered). Two names is fine: /ldps pet Big Fluffy Bob
             /ldps gap 10          seconds without fighting that end a fight (default 10)
             /ldps load 50         read back further, in MB of log (it starts with the last 6 hours, or what Options says)
             /ldps second Bob      use this character's log too, for what this one misses (dead, ported, too far away).
@@ -41,8 +41,8 @@
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.9'
-local WHATS_NEW = 'One file now, init.lua, in its own folder like other scripts.'   -- one line; people see it before they update
+local VERSION = '3.10'
+local WHATS_NEW = 'Pets with two names work: /ldps pet Big Fluffy Bob'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/init.lua'   -- where updates come from
 
 local LOAD_MB   = { [1] = 75, [3] = 200, [6] = 300, [12] = 300, [0] = 300 }   -- hours to load at the start (0 = today) and the most MB for each
@@ -68,6 +68,12 @@ local OWN = ME                             -- whose log the line being read is f
 local O = { chan = 'group', only = false, small = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, back = 6, panel = false, scale = 1, keep = 30, mode = 'damage' }   -- saved options
 local began = os.time()                     -- the little box never shows a fight that ended before this
 local pets, manual = {}, {}                -- pet name in small letters -> owner; manual = the ones you set
+local whole = {}                           -- the log sometimes drops the space in a pet's name: "bigfluffy" -> "Big Fluffy"
+local function twoWord(p, o)
+    if not p:find(' ', 1, true) then return end
+    local k = p:lower():gsub(' ', '')
+    pets[k], whole[k] = o, p:gsub('%f[%a]%a', string.upper)
+end
 local listed, guess = {}, {}               -- pets known only from a list, checked in game when seen; classes from EQLogParser
 local pc, npc = { [ME] = true }, {}        -- who is a player, who is a mob
 local group, class, charm = {}, {}, {}     -- live: group members, class of each player, charmed pets
@@ -105,7 +111,7 @@ do
                 if p and not pets[p] then pets[p], listed[p] = o, true end   -- checked in game again when seen
             elseif k == 'pet' then
                 local p, o = v:match('^(.-)>(.+)$')
-                if p then p = p:lower(); manual[p], pets[p] = o, o end
+                if p then p = p:lower(); manual[p], pets[p] = o, o; twoWord(p, o) end
             end
         end
         fh:close()
@@ -123,8 +129,8 @@ do
     local fh = io.open(tostring(mq.configDir) .. '/lazdps_names.txt', 'r')
     if fh then
         for l in fh:lines() do
-            local p, o = l:match('^(%a+)=(%u%l+)%s*$')
-            if p then fromList(p, o) else
+            local p, o = l:match('^(%a[%a ]*)=(%u%l+)%s*$')
+            if p then fromList(p, o); twoWord(p, o) else
                 p = l:match('^(%u%l+)%s*$')
                 if p then pc[p] = true end
             end
@@ -259,7 +265,7 @@ local function credit(who)
     if pc[who] then return who, '' end
     if pets[who:lower()] then               -- filed under its own name; build() adds it to whoever owns it by then
         if listed[who:lower()] then ask[who] = ask[who] or 0 end   -- make sure the list is still right
-        return who, ''
+        return whole[who:lower()] or who, ''
     end
     local o, what = petOf(who)
     if o then return o, '(' .. what .. ') ', who end
@@ -1834,7 +1840,7 @@ local function look()
             local k = p:lower()
             if p:match('^%a+$') then
                 if not pc[p] and not manual[k] and (pets[k] ~= n or listed[k]) then pets[k], listed[k], dirty, want.save = n, nil, true, true end
-            elseif not p:find("[`']s ") then c[p:lower()] = n end
+            elseif not p:find("[`']s ") then c[k], c[k:gsub(' ', '')] = n, n end
         end
     end
     add(mq.TLO.Me, true)
@@ -1845,6 +1851,11 @@ local function look()
         if n and n:match('^%u%l+$') then
             pc[n], npc[n], stat.raid[n] = true, nil, true
             if not class[n] then learn(n, try(function() return mq.TLO.Raid.Member(i).Class.ShortName() end)) end
+            local p = not g[n] and try(function() return mq.TLO.Spawn('pc =' .. n).Pet.CleanName() end)
+            if p and p ~= 'NO PET' and p:find(' ', 1, true) and not p:find("[`']s ") then
+                local k = p:lower()
+                c[k], c[k:gsub(' ', '')] = n, n
+            end
         end
     end
     group, charm = g, c
@@ -1870,12 +1881,17 @@ local function look()
     end
 end
 
-local function setPet(p, o)
-    p, o = tostring(p or ''), cap(tostring(o or ''):lower())
-    if not p:match('^%a+$') or not o:match('^%u%l+$') then say('Use: /ldps pet Fluffy Bob'); return end
+local function setPet(...)                  -- the last word is the owner, everything before it is the pet
+    local w = {}
+    for x in table.concat({ ... }, ' '):gsub('["_]', ' '):gmatch('%S+') do w[#w + 1] = x end
+    local o = cap((table.remove(w) or ''):lower())
+    local p = table.concat(w, ' ')
+    if not p:match('^%a[%a ]*$') or not o:match('^%u%l+$') then say('Use: /ldps pet Fluffy Bob, or for two names: /ldps pet Big Fluffy Bob'); return end
     local k = p:lower()
     for n in pairs(pc) do if n:lower() == k then pc[n] = nil end end
     manual[k], pets[k], listed[k], pc[o] = o, o, nil, true
+    twoWord(p, o)
+    if #w > 1 then want.load = 'start' end  -- its damage was left out of the fights so far, so read them again
     dirty = true; saveOptions(); say('%s counts for %s.', p, o)
 end
 
@@ -1917,7 +1933,7 @@ mq.bind('/ldps', function(a, b, c, ...)
         if CHAN[b] then O.chan = b end
         want.post = true
     elseif a == 'small' then want.small = true
-    elseif a == 'pet' then setPet(b, c)
+    elseif a == 'pet' then setPet(b or '', c or '', ...)
     elseif a == 'gap' and tonumber(b) then O.gap = math.max(3, math.min(120, tonumber(b))); saveOptions(); say('A fight ends after %d quiet seconds.', O.gap)
     elseif a == 'top' and (tonumber(b) or tostring(b):lower() == 'all') then
         O.top = math.max(0, math.min(72, math.floor(tonumber(b) or 0))); saveOptions(); say('Showing: %s.', topName(O.top))
