@@ -5,13 +5,13 @@ In-game damage, healing, tanking and death meter for Project Lazarus (MacroQuest
 It only reads your log. It never targets, casts or moves.
 
 ## Setup
-1. Click the green **Code** button at the top of this page, then **Download ZIP**.
-2. Open the ZIP and drag the `Lazdps-main` folder into your MacroQuest `lua` folder.
-3. On your tank, type `/lua run lazdps-main small`
+1. **[Download lazdps.zip](https://github.com/Doggman56/Lazdps/raw/main/lazdps.zip)** (use this link, not the green Code button)
+2. Open the ZIP and drag the `lazdps` folder into your MacroQuest `lua` folder.
+3. On your tank, type `/lua run lazdps small`
 
 You only download it once. After that, new versions come through the Update button.
 
-If it won't start, look inside `lua\Lazdps-main`. You should see `init.lua` right there. If there is another `Lazdps-main` folder instead, move that one up into `lua`.
+If it won't start, look inside `lua\lazdps`. You should see `init.lua` right there. If there is another `lazdps` folder instead, move that one up into `lua`.
 
 It turns that character's log on by itself. Run it on one character only.
 

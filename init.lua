@@ -2,7 +2,7 @@
   LazDPS - in-game damage, healing, tanking and death meter for Project Lazarus. Runs on ONE character, best on the tank.
 
   Install : put the whole folder in your MacroQuest lua folder. It runs by the folder's name.
-  Run     : /lua run lazdps-main       (or /lua run lazdps-main small, to start as the little box)
+  Run     : /lua run lazdps            (or /lua run lazdps small, to start as the little box)
   It reads that character's own EQ log as it is written, so nobody else needs logging or a script.
   It never targets, casts or moves. It only talks in chat when you press Post.
 
