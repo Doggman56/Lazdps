@@ -1,0 +1,38 @@
+# LazDPS
+
+In-game damage, healing, tanking and death meter for Project Lazarus (MacroQuest Lua).
+
+It only reads your log. It never targets, casts or moves.
+
+## Setup
+1. [Download lazdps.lua](https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/lazdps.lua) (right-click, Save link as) and put it in your MacroQuest `lua` folder.
+2. On your tank, type `/lua run lazdps small`
+
+It turns that character's log on by itself. Run it on one character only.
+
+## Using it
+- **Small box:** the current fight: mob, total damage, DPS, and a bar for each person. Put your mouse on it for the buttons, or to drag it.
+- **Big window:** damage, healing, tanking and deaths. Click a name for their abilities, or a death to see what killed them.
+- **Older fights:** open the list at the top, or step with < and >. Nameds are gold.
+- **Pet with no owner?** Click its name and pick whose it is.
+- **Tank dies or gets ported?** Options > Second log. Pick another of your characters on the same PC, running E3. Whatever your tank missed gets filled in, and nothing is counted twice.
+- **Updates:** when a new version is out, an Update button shows up in the Big window. Your old version is kept as a backup.
+
+## Commands
+| Command | What it does |
+|---|---|
+| `/ldps` | show or hide |
+| `/ldps post raid` | post the fight (or group, guild, say) |
+| `/ldps keep 30` | seconds a fight stays in the small box after the mob dies |
+| `/ldps top 10` | how many names to show |
+| `/ldps second Bob` | add Bob's log (`off` for one log) |
+| `/ldps pet Fluffy Bob` | Fluffy is Bob's pet |
+| `/ldps gap 4` | quiet seconds that end a fight (normally 10) |
+| `/ldps load 50` | read back further, in MB of log |
+| `/ldps update` | look for a new version |
+| `/lua stop lazdps` | turn it off |
+
+## Good to know
+- It only sees what is near the character running it.
+- Logs get big. Delete or move old ones now and then, with EQ closed.
+- Updates and the check for them use `curl`, which comes with Windows 10 and 11.
