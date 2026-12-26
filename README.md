@@ -11,7 +11,7 @@ It only reads your log. It never targets, casts or moves.
 
 You only download it once. After that, new versions come through the Update button.
 
-If it won't start, look inside `lua\Lazdps-main`. You should see `lazdps.lua` and `init.lua` right there. If there is another `Lazdps-main` folder instead, move that one up into `lua`.
+If it won't start, look inside `lua\Lazdps-main`. You should see `init.lua` right there. If there is another `Lazdps-main` folder instead, move that one up into `lua`.
 
 It turns that character's log on by itself. Run it on one character only.
 
