@@ -6,12 +6,12 @@ It only reads your log. It never targets, casts or moves.
 
 ## Setup
 1. **[Download lazdps.zip](https://github.com/Doggman56/Lazdps/raw/main/lazdps.zip)** (use this link, not the green Code button)
-2. Open the ZIP and drag the `lazdps` folder into your MacroQuest `lua` folder.
+2. Right-click it, **Extract All**, and drag the `lazdps` folder it makes into your MacroQuest `lua` folder.
 3. On your tank, type `/lua run lazdps small`
 
 You only download it once. After that, new versions come through the Update button.
 
-If it won't start, look inside `lua\lazdps`. You should see `init.lua` right there. If there is another `lazdps` folder instead, move that one up into `lua`.
+If it won't start, check that the file is at `lua\lazdps\init.lua`.
 
 It turns that character's log on by itself. Run it on one character only.
 
