@@ -30,7 +30,7 @@
             /ldps top 5           how many names to show and post, 1 to 72 (or: top all)
             /ldps pet Fluffy Bob  say whose pet a named pet is (remembered)
             /ldps gap 10          seconds without fighting that end a fight (default 10)
-            /ldps load 50         read back further, in MB of log (it starts with the last hour)
+            /ldps load 50         read back further, in MB of log (it starts with the last 6 hours, or what Options says)
             /ldps second Bob      use this character's log too, for what this one misses (dead, ported, too far away).
                                   They have to be on this PC and on E3. "off" goes back to one. A full file name works too.
             /ldps log <file>      use this log file instead of finding it
@@ -41,13 +41,12 @@
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.6'
-local WHATS_NEW = 'Five looks to pick from: Options, Theme.'   -- one line; people see it before they update
+local VERSION = '3.7'
+local WHATS_NEW = 'Never starts blank, and you choose how far back it loads. Five themes in Options.'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/lazdps.lua'   -- where updates come from
 
-local LOAD_MIN  = 60       -- minutes of old log to read at the start...
-local LOAD_MB   = 20       -- ...but never more than this many MB
-local KEEP      = 200      -- fights to remember
+local LOAD_MB   = { [1] = 75, [3] = 200, [6] = 300, [12] = 300, [0] = 300 }   -- hours to load at the start (0 = today) and the most MB for each
+local KEEP      = 300      -- fights to remember
 local CHUNK     = 16384    -- log to read at a time
 local BUDGET    = .004     -- seconds of work per game frame, so the game never hitches
 local POST_MAX  = 230      -- longest chat line to send
@@ -66,7 +65,7 @@ end
 local ME = tostring(try(function() return mq.TLO.Me.CleanName() end, 'Unknown'))
 local OWN = ME                             -- whose log the line being read is from ("You" in it means them)
 
-local O = { chan = 'group', only = false, small = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, panel = false, scale = 1, keep = 30, mode = 'damage' }   -- saved options
+local O = { chan = 'group', only = false, small = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, back = 6, panel = false, scale = 1, keep = 30, mode = 'damage' }   -- saved options
 local began = os.time()                     -- the little box never shows a fight that ended before this
 local pets, manual = {}, {}                -- pet name in small letters -> owner; manual = the ones you set
 local listed, guess = {}, {}               -- pets known only from a list, checked in game when seen; classes from EQLogParser
@@ -78,7 +77,7 @@ local ask = {}                             -- single names nobody has identified
 local OPT = string.format('%s/lazdps_%s.txt', tostring(mq.configDir), ME)
 local function saveOptions()
     local fh = io.open(OPT, 'w'); if not fh then return end
-    fh:write('chan=', O.chan, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\ntheme=', O.theme, '\nsolid=', O.solid, '\npanel=', tostring(O.panel), '\n')
+    fh:write('chan=', O.chan, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\ntheme=', O.theme, '\nsolid=', O.solid, '\nback=', O.back, '\npanel=', tostring(O.panel), '\n')
     if O.log then fh:write('log=', O.log, '\n') end
     for p, o in pairs(manual) do fh:write('pet=', p, '>', o, '\n') end
     for p, o in pairs(pets) do if not listed[p] and not manual[p] then fh:write('own=', p, '>', o, '\n') end end
@@ -92,6 +91,7 @@ do
             local k, v = l:match('^(%a+)=([^\r\n]+)')
             if k == 'chan' or k == 'log' or k == 'second' or k == 'theme' then O[k] = v
             elseif k == 'only' or k == 'small' or k == 'nameds' or k == 'auto' or k == 'panel' then O[k] = v == 'true'
+            elseif k == 'back' then O.back = LOAD_MB[tonumber(v)] and tonumber(v) or 6
             elseif k == 'solid' then O.solid = math.max(.3, math.min(1, tonumber(v) or O.solid))
             elseif k == 'gap' then O.gap = tonumber(v) or O.gap
             elseif k == 'top' then O.top = tonumber(v) or O.top
@@ -711,8 +711,8 @@ local function placeOf(path, when, from, to)   -- where in the log that time sta
 end
 local function openAt(S, mb)                -- S = one of the logs
     S.size = sizeOf(S.path) or 0
-    S.pos = math.max(0, S.size - math.floor((mb or (two and LOAD_MB / 2 or LOAD_MB)) * 1048576))
-    if not mb then S.pos = placeOf(S.path, os.time() - LOAD_MIN * 60, S.pos, S.size) end
+    S.pos = math.max(0, S.size - math.floor((mb or LOAD_MB[O.back]) * 1048576))
+    if not mb then S.pos = placeOf(S.path, O.back > 0 and os.time() - O.back * 3600 or os.time({ year = os.date('%Y'), month = os.date('%m'), day = os.date('%d'), hour = 0 }), S.pos, S.size) end
     S.rest, S.skip, S.q, S.at, S.last = '', S.pos > 0, {}, 1, 0
 end
 function openLog(mb)
@@ -837,7 +837,7 @@ local U = { state = 'idle' }               -- ready = { version, note, text } on
 do
     local ffiOK, ffi = pcall(require, 'ffi')
     if ffiOK then pcall(ffi.cdef, 'unsigned int __stdcall WinExec(const char* cmd, unsigned int show);') end
-    local base = string.format('%s/lazdps_update_%s', tostring(mq.configDir), ME)
+    local base = string.format('%s/lazdps_update_%s', (tostring(mq.configDir):gsub('\\', '/')), ME)   -- curl reads a backslash as something else
     local SELF = tostring(try(function() return debug.getinfo(1, 'S').source end, '')):match('^@(.+)$')
     local altLookup = false
     local function read(p)
@@ -886,7 +886,7 @@ do
         tidy()
         if why and why:lower():find('resolv', 1, true) and not altLookup then altLookup = true; U.check(U.asked); return end
         if not done then
-            if U.asked then say('Could not look for an update: %s', why or 'the file did not arrive whole') end
+            if U.asked then say('Could not look for an update: %s', why or text == '' and 'curl did not answer' or 'the file did not arrive whole') end
             return
         end
         local v = text:match("\nlocal VERSION = '([%d%.]+)'")
@@ -1348,6 +1348,10 @@ function CTL.second(w)
     table.insert(names, 1, '')
     CTL.pick('second', w, O.second, names, function(n) return n == '' and 'none' or n:match('eqlog_(%a+)_') or n end, function(n) want.second = n end)
 end
+function CTL.back(w)
+    CTL.pick('back', w, O.back, { 1, 3, 6, 12, 0 }, function(n) return n == 0 and 'all of today' or n == 1 and '1 hour' or n .. ' hours' end,
+        function(n) O.back = n; want.save = true; want.load = 'start' end)
+end
 function CTL.only() CTL.check('Group only', 'only', function() dirty = true end) end
 local function drawOptions()                -- the plain look: all of it in the window
     if ImGui.Button('Check for update') then want.update = true end
@@ -1356,6 +1360,7 @@ local function drawOptions()                -- the plain look: all of it in the 
     ImGui.TextUnformatted('Post to'); ImGui.SameLine(); CTL.chan(75)
     ImGui.SameLine(); ImGui.TextUnformatted('Show'); ImGui.SameLine(); CTL.top(75)
     ImGui.TextUnformatted('Second log'); ImGui.SameLine(); CTL.second(120)
+    ImGui.SameLine(); ImGui.TextUnformatted('Load the last'); ImGui.SameLine(); CTL.back(100)
     ImGui.SameLine(); ImGui.TextUnformatted('Small box keeps a fight'); ImGui.SameLine(); CTL.keep(90)
     ImGui.SameLine(); CTL.only()
 end
@@ -1363,7 +1368,7 @@ function CTL.window(t)                      -- the other looks: a little window 
     local function row(text, f) ImGui.AlignTextToFramePadding(); ImGui.TextUnformatted(text); ImGui.SameLine(105); f(120) end
     ImGui.TextColored(t.hi[1], t.hi[2], t.hi[3], 1, 'Options')
     ImGui.SameLine(207); if ImGui.Button('x##options') then options = false end
-    TH.head(t, 'Logs'); row('Second log', CTL.second)
+    TH.head(t, 'Logs'); row('Second log', CTL.second); row('Load the last', CTL.back)
     TH.head(t, 'Showing'); row('Names', CTL.top); CTL.only()
     TH.head(t, 'Small box'); row('Keep a fight', CTL.keep); CTL.check('Panel behind it', 'panel')
     TH.head(t, 'Chat'); row('Post to', CTL.chan)
@@ -1943,10 +1948,15 @@ while running do
     local clock0, more = os.clock(), nil
     repeat more = readLog() until not more or os.clock() - clock0 > (R.goal and BUDGET * 1.5 or BUDGET)
     if not more and R.goal then
-        if R.again then R.goal = nil; dirty = true else restart(R.mb, true); more = true end
+        if R.again then R.goal = nil; dirty = true else 
+            if #fights == 0 and not F and not R.asked and R.from > 0 and (R.mb or 0) < 48 then
+                restart(math.max(6, (R.mb or 0) * 2))       -- nothing that recent: go further back until there is a fight
+            else restart(R.mb, true) end
+            more = true
+        end
     end
     if F and not more and os.time() - F.any > O.gap then closeFight() end
-    if want.load then restart(tonumber(want.load)); want.load = nil end
+    if want.load then R.asked = tonumber(want.load) ~= nil; restart(tonumber(want.load)); want.load = nil end
     if want.pick ~= nil then pick, pickMob, want.pick, dirty = want.pick or nil, nil, nil, true end
     if want.step then                       -- the fight before or after the one on screen
         local now, to = pick or fights[#fights], nil
