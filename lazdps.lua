@@ -1,7 +1,8 @@
 --[[
   lazdps.lua - in-game damage, healing, tanking and death meter for Project Lazarus. Runs on ONE character, best on the tank.
 
-  Install : put this file in your MacroQuest "lua" folder
+  Install : put the whole folder, or just this file, in your MacroQuest lua folder.
+            In a folder it runs by the folder's name: /lua run Lazdps-main
   Run     : /lua run lazdps            (or /lua run lazdps small, to start as the little box)
   It reads that character's own EQ log as it is written, so nobody else needs logging or a script.
   It never targets, casts or moves. It only talks in chat when you press Post.
@@ -41,8 +42,8 @@
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.7'
-local WHATS_NEW = 'Never starts blank, and you choose how far back it loads. Five themes in Options.'   -- one line; people see it before they update
+local VERSION = '3.8'
+local WHATS_NEW = 'You can now drop the whole download folder into your lua folder.'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/lazdps.lua'   -- where updates come from
 
 local LOAD_MB   = { [1] = 75, [3] = 200, [6] = 300, [12] = 300, [0] = 300 }   -- hours to load at the start (0 = today) and the most MB for each
@@ -833,6 +834,18 @@ end
 -- ------------------------------------------------------------ updates
 -- Downloads the current lazdps.lua from HOME with curl (part of Windows 10 and 11), hidden, without holding up the
 -- game. Nothing in it is run until you press Update. It is only offered if it is newer, whole, and loads cleanly.
+local RUN = 'lazdps'                       -- what goes after "/lua run" to start this copy: lazdps, or the folder it is in
+do
+    local me = tostring(try(function() return debug.getinfo(1, 'S').source end, '')):gsub('^@', ''):gsub('\\', '/')
+    local dir = tostring(try(function() return mq.luaDir end, '')):gsub('\\', '/'):gsub('/+$', '') .. '/'
+    if #dir > 1 and me:sub(1, #dir):lower() == dir:lower() then
+        RUN = me:sub(#dir + 1):gsub('%.lua$', '')
+        local folder = RUN:match('^(.+)/[^/]+$')
+        local fh = folder and io.open(dir .. folder .. '/init.lua', 'rb')
+        if fh then fh:close(); RUN = folder end
+        if RUN:find(' ', 1, true) then RUN = '"' .. RUN .. '"' end
+    end
+end
 local U = { state = 'idle' }               -- ready = { version, note, text } once a good, newer file is here
 do
     local ffiOK, ffi = pcall(require, 'ffi')
@@ -916,7 +929,7 @@ do
         end
         say('\agUpdated to %s.\ax Starting it now. The old one is saved as lazdps_%s.lua.bak.', x.version, VERSION)
         U.ready = nil
-        mq.cmd('/timed 20 /lua run lazdps')
+        mq.cmd('/timed 20 /lua run ' .. RUN)
         return true
     end
 end
@@ -1887,7 +1900,7 @@ local function askTwo(n)                    -- "" = no second log
     O.second = n
     saveOptions()
     if n == '' then if was then want.load = 'start'; say('One log again: %s.', ME) end return end
-    if not n:find('[/\\]') then mq.cmd('/squelch /e3bct ' .. n .. ' /lua run lazdps share') end
+    if not n:find('[/\\]') then mq.cmd('/squelch /e3bct ' .. n .. ' /lua run ' .. RUN .. ' share') end
     local path, who = pathOf(n)
     if path and who then openTwo(who, path); want.load = 'start'; say('Second log: %s.', who)
     else seek = { n, os.time() + 15 } end
