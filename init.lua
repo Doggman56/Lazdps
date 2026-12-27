@@ -25,7 +25,7 @@
             /ldps damage | healing | tanking | deaths     which one to show
             /ldps post [group|raid|guild|say]
             /ldps copy            copy the fight, to paste into Discord or anywhere else (Ctrl+V)
-            /ldps log             every line of the log for the fight you are looking at, with filters, to copy or save
+            /ldps log             the log of the fight you are looking at, or a search of the whole log: two words, a time, a results filter
             /ldps find Vasella    every fight with that mob in the whole log; click one to open it (part of a name is enough)
             /ldps small           small box on / off
             /ldps icon            just an icon. Click it to open again, right-click for the Big window, drag to move it
@@ -46,8 +46,8 @@
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.13'
-local WHATS_NEW = 'Log button: every log line of one fight, missed casts too. Find: search your log for a mob. Copy, and an icon.'   -- one line; people see it before they update
+local VERSION = '3.15'
+local WHATS_NEW = 'Log now searches one fight or the whole log: And / Or / Excluding, how far back, and a filter on the results.'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/init.lua'   -- where updates come from
 
 local LOAD_MB   = { [1] = 75, [3] = 200, [6] = 300, [12] = 300, [0] = 300 }   -- hours to load at the start (0 = today) and the most MB for each
@@ -787,6 +787,7 @@ function R.search(text)
     text = tostring(text or ''):gsub('^%s+', ''):gsub('%s+$', ''):gsub("'", '`')
     if #text < 3 then say('Type at least 3 letters of the name.'); return end
     if not R.path then say('There is no log to search yet.'); return end
+    if R.find and R.find.fh then R.find.fh:close() end
     R.find = { text = text, low = text:lower(), pos = 0, size = sizeOf(R.path) or 0, rest = '', list = {}, busy = true }
 end
 local function found(q, ts, t)
@@ -807,9 +808,9 @@ end
 function R.searchSome(budget)
     local q, c0 = R.find, os.clock()
     if not q or not q.busy then return false end
-    local fh = io.open(R.path, 'rb')
+    local fh = q.fh or io.open(R.path, 'rb')     -- kept open while it searches: opening a huge log every frame is slow
     if not fh then q.busy = false; return false end
-    fh:seek('set', q.pos)
+    q.fh = fh
     repeat
         local data = q.pos < q.size and fh:read(math.min(65536, q.size - q.pos))
         if not data or data == '' then
@@ -837,28 +838,32 @@ function R.searchSome(budget)
             at = e + 1
         end
     until os.clock() - c0 > budget
-    fh:close()
+    if not q.busy then fh:close(); q.fh = nil end
     return q.busy
 end
--- Every line of one fight, from 15 seconds before the first blow to 5 seconds after the last.
+-- The Log window: every line of one fight, from 15 seconds before the first blow to 5 seconds after the last, or a search
+-- of the log as far back as you say. For a fight all its lines are kept, so the words can be changed as you type. A search
+-- keeps only the lines that match, up to MOST, and starts over when you press Search.
 R.KINDS = { 'Everything', 'All but damage', 'Missed casts', 'Casting', 'Deaths' }
+R.JOINS = { 'And', 'Or', 'Excluding' }
+R.SCOPES = { 'This fight', 'Last 8 hours', 'Last 24 hours', 'Last 7 days', 'Last 14 days', 'Last 30 days', 'Whole log' }
+R.HOURS = { ['Last 8 hours'] = 8, ['Last 24 hours'] = 24, ['Last 7 days'] = 168, ['Last 14 days'] = 336, ['Last 30 days'] = 720 }
+R.ask = { kind = 'Everything', join = 'And', scope = 'This fight', text = '', text2 = '', filter = '', without = false, chat = false }   -- what is filled in
+R.MOST = 100000
 local MISSED = { ' interrupted', ' fizzles', ' resisted the ', 'did not take hold', 'too far away', 'cannot see your target', "can't hit them", 'out of range' }
 function R.missed(l) for _, w in ipairs(MISSED) do if l:find(w, 1, true) then return true end end return false end
-function R.openFight(f, S)
-    if not f then say('No fight to show yet.'); return end
-    S = S or R
-    if not S.path then return end
-    local size = sizeOf(S.path) or 0
-    local q = { f = f, S = S, t0 = f.t0 - 15, t1 = f.any + 5, size = size, all = {}, show = {}, at = 0, rest = '', busy = true, kind = R.log and R.log.kind or R.KINDS[1], text = R.log and R.log.text or '', text2 = R.log and R.log.text2 or '', any = R.log and R.log.any or false, chat = R.log and R.log.chat or false }
-    q.pos = placeOf(S.path, q.t0, 0, size)
-    q.skip = q.pos > 0
-    R.log = q
-    R.refilter()
+local function words(x)                     -- small letters, and without spaces: the log writes "TirranuntheRebornFlame" now and then
+    x = x:lower():gsub('^%s+', '')
+    return x, x:find('%S %S') and x:gsub(' ', '') or nil
 end
 function R.refilter()
-    local q = R.log
-    if q then q.show, q.at = {}, 0; q.a, q.b = q.text:lower(), q.text2:lower() end
+    local q, k = R.log, R.ask
+    if not q then return end
+    q.show, q.at = {}, 0
+    q.f1, q.f2 = words(k.filter)
+    if not q.wide then q.a, q.a2 = words(k.text); q.b, q.b2 = words(k.text2); q.kind, q.join, q.chat = k.kind, k.join, k.chat end
 end
+local function has(low, x, x2) return low:find(x, 28, true) ~= nil or x2 ~= nil and low:find(x2, 28, true) ~= nil end
 local function wanted(q, l)
     if not q.chat and l:find(", '", 28, true) then return false end
     if q.kind == 'Missed casts' then if not R.missed(l) then return false end
@@ -867,45 +872,118 @@ local function wanted(q, l)
     elseif q.kind == 'Deaths' then if not l:find(' slain ', 28, true) then return false end end
     if q.a == '' and q.b == '' then return true end
     l = l:lower()
-    local a, b = q.a ~= '' and l:find(q.a, 28, true) ~= nil, q.b ~= '' and l:find(q.b, 28, true) ~= nil
-    if q.any or q.a == '' or q.b == '' then return a or b end      -- Or, or only one of them filled in
-    return a and b
+    if q.join == 'Excluding' then return (q.a == '' or has(l, q.a, q.a2)) and not (q.b ~= '' and has(l, q.b, q.b2)) end
+    if q.a == '' then return has(l, q.b, q.b2) elseif q.b == '' then return has(l, q.a, q.a2) end
+    if q.join == 'Or' then return has(l, q.a, q.a2) or has(l, q.b, q.b2) end
+    return has(l, q.a, q.a2) and has(l, q.b, q.b2)
+end
+local function open(q)
+    if R.log and R.log.fh then R.log.fh:close() end
+    q.size = sizeOf(q.S.path) or 0
+    q.pos = q.t0 > 0 and placeOf(q.S.path, q.t0, 0, q.size) or 0
+    q.from, q.skip = q.pos, q.pos > 0
+    q.all, q.show, q.at, q.rest, q.busy = {}, {}, 0, '', true
+    R.log = q
+    R.refilter()
+end
+function R.openFight(f, S)
+    if not f then say('No fight to show yet.'); return end
+    S = S or R
+    if not S.path then return end
+    R.ask.scope = 'This fight'
+    open({ f = f, S = S, t0 = f.t0 - 15, t1 = f.any + 5 })
+end
+function R.openNone()                       -- no fight yet: the window can still search
+    R.ask.scope = 'Last 24 hours'
+    R.log = { wide = true, S = R, name = 'the log', scope = '', all = {}, show = {}, at = 0, pos = 0, from = 0, size = 0, busy = false, f1 = '' }
+end
+function R.searchLog(S)                     -- everything outside one fight
+    local k = R.ask
+    S = S or R.log and R.log.S or R
+    if S ~= two then S = R end
+    if not S.path then return end
+    local q = { wide = true, S = S, f = R.log and R.log.f, kind = k.kind, join = k.join, chat = k.chat, t1 = math.huge, scope = k.scope }
+    q.a, q.a2 = words(k.text); q.b, q.b2 = words(k.text2)
+    -- the words to look for first, so that most of the log is skipped without looking at each line
+    local first = q.a ~= '' and (q.join ~= 'Or' or q.b == '') and { q.a, q.a2 } or q.b ~= '' and q.join ~= 'Excluding' and (q.a == '' and { q.b, q.b2 } or nil) or nil
+    if q.a ~= '' and q.b ~= '' and q.join == 'Or' then first = { q.a, q.b, q.a2 or q.b2, q.a2 and q.b2 } end
+    if not first and q.kind == 'Missed casts' then first = MISSED
+    elseif not first and q.kind == 'Casting' then first = { ' to cast ', 'you begin casting' }
+    elseif not first and q.kind == 'Deaths' then first = { ' slain ' } end
+    if not first or first[1] and #first[1] < 2 then say('Type a word to search for first.'); return end
+    q.first = first
+    q.t0 = R.HOURS[k.scope] and os.time() - R.HOURS[k.scope] * 3600 or 0
+    q.name = (k.text ~= '' and k.text or k.text2 ~= '' and k.join ~= 'Excluding' and k.text2 or k.kind) .. (k.text ~= '' and k.text2 ~= '' and ' ' .. k.join:lower() .. ' ' .. k.text2 or '')
+    open(q)
+end
+local function piece(q, data, last)         -- a search: jump from word to word
+    local low, nextAt, at = data:lower(), {}, 1
+    while true do
+        local a
+        for i, w in ipairs(q.first) do
+            if nextAt[i] ~= false and (nextAt[i] or 0) < at then nextAt[i] = low:find(w, at, true) or false end
+            if nextAt[i] and (not a or nextAt[i] < a) then a = nextAt[i] end
+        end
+        if not a or a > last then return end
+        local b = a
+        while b > 1 and data:byte(b - 1) ~= 10 do b = b - 1 end
+        local e = data:find('\n', a, true)
+        local l = data:sub(b, data:byte(e - 1) == 13 and e - 2 or e - 1)
+        if #l > 28 and wanted(q, l) and (q.t0 == 0 or q.old or (whenOf(l) or 0) >= q.t0) then
+            q.old = true                    -- past the start of the time asked for; no need to look at the clock again
+            if #q.all >= R.MOST then        -- too many: let go of the older half
+                local keep, half = {}, math.floor(R.MOST / 2)
+                for i = half + 1, #q.all do keep[i - half] = q.all[i] end
+                q.all, q.show, q.at, q.full = keep, {}, 0, true
+            end
+            q.all[#q.all + 1] = l
+        end
+        at = e + 1
+    end
 end
 function R.logSome(budget)                  -- true while there is more to do
     local q, c0 = R.log, os.clock()
     if not q or not q.busy and q.at >= #q.all then return false end
     if q.busy then
-        local fh = io.open(q.S.path, 'rb')
+        local fh = q.fh or io.open(q.S.path, 'rb')
         if not fh then q.busy = false; return false end
+        q.fh = fh
         fh:seek('set', q.pos)
         repeat
-            local data = q.pos < q.size and fh:read(math.min(32768, q.size - q.pos))
+            local data = q.pos < q.size and fh:read(math.min(q.wide and 65536 or 32768, q.size - q.pos))
             if not data or data == '' or #q.all > 400000 then q.busy = false; break end
             q.pos = q.pos + #data
             data = q.rest .. data
             local from = 1
-            while true do
-                local e = data:find('\n', from, true)
-                if not e then break end
-                local l = data:sub(from, data:byte(e - 1) == 13 and e - 2 or e - 1)
-                from = e + 1
-                if q.skip then q.skip = false
-                else
-                    local ts = whenOf(l)
-                    if ts and ts > q.t1 then q.busy = false; break end
-                    if ts and ts >= q.t0 then q.all[#q.all + 1] = l end
+            if q.wide then
+                local last = data:match('.*()\n') or 0
+                piece(q, data, last)
+                from = last + 1
+            else
+                while true do
+                    local e = data:find('\n', from, true)
+                    if not e then break end
+                    local l = data:sub(from, data:byte(e - 1) == 13 and e - 2 or e - 1)
+                    from = e + 1
+                    if q.skip then q.skip = false
+                    else
+                        local ts = whenOf(l)
+                        if ts and ts > q.t1 then q.busy = false; break end
+                        if ts and ts >= q.t0 then q.all[#q.all + 1] = l end
+                    end
                 end
             end
             q.rest = data:sub(from)
         until not q.busy or os.clock() - c0 > budget
-        fh:close()
+        if not q.busy then fh:close(); q.fh = nil end
     end
+    local k = R.ask
     while q.at < #q.all and os.clock() - c0 <= budget do
         for _ = 1, 50 do
             q.at = q.at + 1
             local l = q.all[q.at]
             if not l then q.at = #q.all; break end
-            if wanted(q, l) then q.show[#q.show + 1] = l end
+            if (q.wide or wanted(q, l)) and (q.f1 == '' or has(l:lower(), q.f1, q.f2) ~= k.without) then q.show[#q.show + 1] = l end
         end
     end
     return q.busy or q.at < #q.all
@@ -913,7 +991,7 @@ end
 function R.saveFight(name)
     local q = R.log
     local dir = q.S.path:match('^(.*[/\\])') or ''
-    local p = string.format('%slazdps %s %s.txt', dir, (name:gsub('[^%w %-]', '')), os.date('%Y-%m-%d %H%M', q.f.first))
+    local p = string.format('%slazdps %s %s.txt', dir, (name:gsub('[^%w %-]', '')), os.date('%Y-%m-%d %H%M', not q.wide and q.f.first or nil))
     local fh = io.open(p, 'wb')
     if not fh then say('Could not write %s', p); return end
     fh:write(table.concat(q.show, '\r\n'), '\r\n'); fh:close()
@@ -1035,6 +1113,17 @@ do
         return a1 and b1 and (a1 > b1 or a1 == b1 and a2 > b2) or false
     end
     local function tidy() os.remove(base .. '.lua'); os.remove(base .. '.err'); os.remove(base .. '.cfg') end
+    function U.clipFile(text)               -- the other way to the clipboard: a file, handed to Windows' own clip.exe
+        local p = base:gsub('lazdps_update_', 'lazdps_copy_') .. '.txt'
+        if not write(p, text) then return false end
+        local cmd = 'cmd.exe /c clip < "' .. p:gsub('/', '\\') .. '"'
+        if ffiOK then
+            local ok, x = pcall(function() return tonumber(ffi.C.WinExec(cmd, 0)) end)
+            if ok then return x > 31 end
+        end
+        os.execute('start "" /min ' .. cmd)
+        return true
+    end
     function U.check(asked)
         if U.state == 'busy' then return end
         tidy()
@@ -1198,6 +1287,7 @@ local function finished(f)                  -- closed, or every mob in it is dea
 end
 local hideAt                                -- when the little box should clear the finished fight
 local function build(posting)
+    if R.goal then return end               -- old fights are being read: hold what is on screen instead of flashing through them
     local f = pick or fights[#fights]
     hideAt = nil
     if O.small and not pick and f then
@@ -1268,6 +1358,7 @@ local function build(posting)
         v.title = (O.mode == 'damage' or O.mode == 'tanking') and pickMob or (title(f))
         v.dps, v.live, v.other, v.unseen, v.filled = v.total / v.secs, f == F, f.other, f.unseen or {}, f.filled
     end
+    v.f = f
     V = v
 end
 
@@ -1324,7 +1415,7 @@ local function post(name)
 end
 
 function U.copyText(name)                   -- what the Copy buttons put on the clipboard: like Post, but one name a line and nobody left out
-    local f, m, t = pick or fights[#fights], MODE[V.mode], {}
+    local f, m, t = V.f, MODE[V.mode], {}
     if not f then return nil end
     t[1] = string.format('%s  (%s)', V.title, (os.date('%a %b %d, %I:%M %p', f.first):gsub(' 0', ' ')))
     if V.mode == 'deaths' then
@@ -1623,7 +1714,7 @@ local function drawAbilities(r)
         or string.format('%s: %s %s', r.name, short(r.dmg), MODE[V.mode].word))
     ImGui.SameLine()
     if ImGui.Button('Post abilities') then want.post, want.who = true, r.name end
-    ImGui.SameLine(); if ImGui.Button('Copy###copyab') then want.copy = r.name end
+    ImGui.SameLine(); if ImGui.Button((TH.copyName('Copy ability') == 'Copied!' and 'Copied!' or 'Copy') .. '###copyab') then want.copy, TH.copiedBy = r.name, 'Copy ability' end
     if not r.known then
         ImGui.TextUnformatted('Not a player I know. If this is a pet, whose is it?')
         ImGui.SetNextItemWidth(130)
@@ -1782,13 +1873,18 @@ local function nameCell(r, i)
     if clicked() then open1 = open1 ~= r.name and r.name or nil end
 end
 local function endChild() ImGui.EndChild() end
+function TH.progress()                   -- how far along the old log is; it is read twice
+    local span = math.max(1, (R.goal or 0) - (R.from or 0))
+    return math.floor(math.min(1, math.max(0, ((R.pos or 0) - (R.from or 0)) / span)) * 50) + (R.again and 50 or 0)
+end
+function TH.copyName(name) return TH.copied and mq.gettime() < TH.copied and TH.copiedBy == name and 'Copied!' or name end   -- says so for a moment
 local function drawThemed(t)                -- title row, tabs, fight, bars, and a line along the bottom
     local M, deaths, right = MODE[V.mode], V.mode == 'deaths', ImGui.GetWindowWidth() - (t.double and 13 or 11)
     ImGui.AlignTextToFramePadding()
     ImGui.TextColored(t.hi[1], t.hi[2], t.hi[3], 1, 'LazDPS')
     local list, w = {}, 0                   -- from the right end
     if U.ready then list[#list + 1] = 'Update to ' .. U.ready.version .. '###update' end
-    for _, b in ipairs({ 'Post', 'Copy', 'Small', 'Icon', 'Options', 'x' }) do list[#list + 1] = b end
+    for _, b in ipairs({ 'Post', TH.copyName('Copy') .. '###copyfight', 'Small', 'Icon', 'Options', 'x' }) do list[#list + 1] = b end
     for i, b in ipairs(list) do w = w + TH.width((b:gsub('###.*', ''))) + 14 + (i > 1 and 4 or 0) end
     ImGui.SameLine(math.max(70, right - w))
     for i, b in ipairs(list) do
@@ -1796,7 +1892,7 @@ local function drawThemed(t)                -- title row, tabs, fight, bars, and
         local hot = b:find('^Update') ~= nil
         if hot then ImGui.PushStyleColor(ImGuiCol.Text, .4, 1, .5, 1); opens(true, popColor) end
         if ImGui.Button(b) then
-            if hot then want.update = true elseif b == 'Post' then want.post = true elseif b == 'Copy' then want.copy = true elseif b == 'Small' then want.small = true elseif b == 'Icon' then want.view = 'icon'
+            if hot then want.update = true elseif b == 'Post' then want.post = true elseif b:find('###copyfight', 1, true) then want.copy, TH.copiedBy = true, 'Copy' elseif b == 'Small' then want.small = true elseif b == 'Icon' then want.view = 'icon'
             elseif b == 'Options' then options = not options else shown = false; say('Hidden. Type /ldps to show it again.') end
         end
         if hot then shut() end
@@ -1840,7 +1936,7 @@ local function drawThemed(t)                -- title row, tabs, fight, bars, and
     end
     shut()
     ImGui.Separator()
-    local foot = R.goal and 'Reading old fights...' or seek and 'Asking ' .. seek[1] .. ' for a log...' or two and ME .. ' + ' .. two.who or ME
+    local foot = R.goal and string.format(R.show and 'Opening that fight... %d%%' or 'Reading old fights... %d%%', TH.progress()) or seek and 'Asking ' .. seek[1] .. ' for a log...' or two and ME .. ' + ' .. two.who or ME
     ImGui.TextColored(t.dim[1], t.dim[2], t.dim[3], 1, foot)
     if two and (V.filled or 0) > 0 then
         foot = string.format('only %s saw: %s', two.who, short(V.filled))
@@ -1871,7 +1967,7 @@ local function drawFull()
     if deaths then ImGui.TextUnformatted(string.format('%d death%s    %s', #(V.deaths or {}), #(V.deaths or {}) == 1 and '' or 's', clock(V.secs)))
     else ImGui.TextUnformatted(string.format('%s %s    %s %s    %s', short(V.dps), M.per, short(V.total), M.word, clock(V.secs))) end
     if ImGui.Button('Post to ' .. O.chan) then want.post = true end
-    ImGui.SameLine(); if ImGui.Button('Copy') then want.copy = true end
+    ImGui.SameLine(); if ImGui.Button(TH.copyName('Copy') .. '###copyfight') then want.copy, TH.copiedBy = true, 'Copy' end
     ImGui.SameLine(); if ImGui.Button('Small') then want.small = true end
     ImGui.SameLine(); if ImGui.Button('Icon') then want.view = 'icon' end
     ImGui.SameLine(); if ImGui.Button('Options') then options = not options end
@@ -1937,17 +2033,13 @@ local function mouseHere()
     return t < hovered
 end
 
-local function starting()                   -- how far along the old log is; it is read twice
-    local span = math.max(1, (R.goal or 0) - (R.from or 0))
-    return math.floor(math.min(1, math.max(0, ((R.pos or 0) - (R.from or 0)) / span)) * 50) + (R.again and 50 or 0)
-end
 local function drawSmall()
     ImGui.SetWindowFontScale(O.scale)
     if V.mode == 'deaths' then
         local list = V.deaths or {}
         if #list == 0 then edged(PLAIN, 'No deaths') end
         for i = math.max(1, #list - 7), #list do edged(colorOf(list[i]), string.format('%s %s: %s', clock(list[i].at), list[i].name, list[i].d.by)) end
-    elseif #V.rows == 0 then edged(PLAIN, R.goal and string.format('LazDPS: starting... %d%%', starting()) or 'LazDPS: waiting for a fight')
+    elseif #V.rows == 0 then edged(PLAIN, R.goal and string.format('LazDPS: starting... %d%%', TH.progress()) or 'LazDPS: waiting for a fight')
     else
         edged(V.live and { .4, 1, .5 } or TH.now() and TH.now().hi or { .85, .85, .85 }, string.format('%s  %s', V.title, clock(V.secs)))
         edged({ 1, 1, 1 }, string.format('%s %s   %s %s', short(V.total), MODE[V.mode].word, short(V.dps), MODE[V.mode].per))
@@ -2055,13 +2147,14 @@ function TH.find(t)                         -- the search window
     local enter = try(function() return ImGui.IsItemDeactivated() and ImGui.IsKeyPressed(ImGuiKey.Enter) end, false)
     ImGui.SameLine(); if ImGui.Button('Search') or enter then want.find = TH.typed end
     ImGui.SameLine(); if ImGui.Button('Close') then TH.finding = false end
+    TH.noLog = not ImGui.Checkbox('Show its log too', not TH.noLog)
     local q = R.find
     if not q then ImGui.TextUnformatted('Part of the name is enough. It looks through the whole log.')
     else
         ImGui.TextUnformatted(q.busy and string.format('Searching for %s... %d%%', q.text, 100 * q.pos / math.max(1, q.size))
             or #q.list == 0 and 'No fights with ' .. q.text .. ' in this log.' or string.format('%d fight%s. Click one to open it.', #q.list, #q.list == 1 and '' or 's'))
         if #q.list > 0 then
-            ImGui.BeginChild('##found', 330, math.min(12, #q.list) * (ImGui.GetTextLineHeight() + 5) + 8)
+            ImGui.BeginChild('##found', 440, math.min(12, #q.list) * (ImGui.GetTextLineHeight() + 5) + 8)
             opens(true, endChild)
             for i = #q.list, 1, -1 do
                 local x = q.list[i]
@@ -2079,37 +2172,51 @@ function TH.find(t)                         -- the search window
     if R.slice then if ImGui.Button('Back to the latest fights') then want.load = 'start' end end
 end
 
-function TH.fightLog(t)                     -- the log of one fight
-    local q = R.log
+function TH.fightLog(t)                     -- the log of one fight, or a search of the whole log
+    local q, k = R.log, R.ask
     if not q then return end
-    local name = title(q.f)
-    if t then TH.head(t, name, (os.date('%a %b %d, %I:%M %p', q.f.first):gsub(' 0', ' '))) else ImGui.TextUnformatted(name) end
-    CTL.pick('kind', 125, q.kind, R.KINDS, tostring, function(k) q.kind = k; R.refilter() end)
-    ImGui.SameLine(); ImGui.TextUnformatted('with')
-    for i, k in ipairs({ 'text', 'text2' }) do
-        ImGui.SameLine(); ImGui.SetNextItemWidth(120)
-        local text = ImGui.InputText('##log' .. k, q[k])
-        if type(text) == 'string' and text ~= q[k] then q[k] = text; R.refilter() end
-        if i == 1 then
-            ImGui.SameLine()
-            if ImGui.Button((q.any and 'Or' or 'And') .. '###andor') then q.any = not q.any; R.refilter() end
-        end
+    local name = q.wide and 'Search ' .. q.name or q.f and title(q.f) or 'Log'
+    local when = q.wide and q.scope or q.f and os.date('%a %b %d, %I:%M %p', q.f.first):gsub(' 0', ' ') or ''
+    if t then TH.head(t, name, when) else ImGui.TextUnformatted(name .. '   ' .. when) end
+    local fight = k.scope == 'This fight'
+    local function changed() if fight then if q.wide then want.flog = 'fight' else R.refilter() end end end   -- a fight follows what you type; the rest waits for Search
+    local enter = false
+    local function box(key, w)
+        ImGui.SetNextItemWidth(w)
+        local text = ImGui.InputText('##log' .. key, k[key])
+        enter = enter or try(function() return ImGui.IsItemDeactivated() and ImGui.IsKeyPressed(ImGuiKey.Enter) end, false)
+        if type(text) == 'string' and text ~= k[key] then k[key] = text; return true end
     end
+    if box('text', 140) then changed() end
+    ImGui.SameLine(); CTL.pick('join', 92, k.join, R.JOINS, tostring, function(x) k.join = x; changed() end)
+    ImGui.SameLine(); if box('text2', 140) then changed() end
+    ImGui.SameLine(); CTL.pick('scope', 120, k.scope, R.SCOPES, tostring, function(x)
+        k.scope = x
+        if x == 'This fight' then want.flog = 'fight' elseif k.text ~= '' or k.text2 ~= '' or k.kind ~= 'Everything' and k.kind ~= 'All but damage' then want.flog = 'search' end
+    end)
+    ImGui.SameLine(); if ImGui.Button('Search###logsearch') or enter then want.flog = fight and 'fight' or 'search' end
+    CTL.pick('kind', 125, k.kind, R.KINDS, tostring, function(x) k.kind = x; if fight then changed() else want.flog = 'search' end end)
+    ImGui.SameLine(); ImGui.TextUnformatted('Results'); ImGui.SameLine()
+    CTL.pick('without', 86, k.without and 'Excludes' or 'Includes', { 'Includes', 'Excludes' }, tostring, function(x) k.without = x == 'Excludes'; R.refilter() end)
+    ImGui.SameLine(); if box('filter', 130) then R.refilter() end
     ImGui.SameLine()
-    local chat = ImGui.Checkbox('Chat', q.chat)
-    if chat ~= q.chat then q.chat = chat; R.refilter() end
+    local chat = ImGui.Checkbox('Chat', k.chat)
+    if chat ~= k.chat then k.chat = chat; if fight then changed() else want.flog = 'search' end end
     if two then
         ImGui.SameLine()
         if ImGui.Button('From ' .. q.S.who .. '###whose') then want.flog = q.S == R and two or R end   -- the other of the two logs
     end
-    if ImGui.Button('Copy lines') then want.fcopy = true end
+    if ImGui.Button(TH.copyName('Copy lines') .. '###copylines') then want.fcopy, TH.copiedBy = true, 'Copy lines' end
     ImGui.SameLine(); if ImGui.Button('Save to a file') then want.fsave = name end
     ImGui.SameLine(); if ImGui.Button('Close') then TH.logging = false end
-    ImGui.SameLine(); ImGui.TextUnformatted((q.busy or q.at < #q.all) and 'Reading...' or string.format('%d of %d lines', #q.show, #q.all))
+    local busy = q.busy or q.at < #q.all
+    ImGui.SameLine(); ImGui.TextUnformatted(q.busy and q.wide and string.format('Searching... %d%%   %d lines', 100 * (q.pos - q.from) / math.max(1, q.size - q.from), #q.all) or busy and 'Reading...'
+        or string.format('%d of %d lines', #q.show, #q.all) .. (q.full and '. Too many, so only the newest are here' or ''))
     ImGui.BeginChild('##lines', 0, 0)
     opens(true, endChild)
-    if TH.logOf ~= q or TH.logShow ~= q.show then TH.logOf, TH.logShow = q, q.show; ImGui.SetScrollY(0) end
     local step = ImGui.GetTextLineHeightWithSpacing()
+    if TH.logShow ~= q.show then TH.logShow, TH.toEnd = q.show, q.wide; ImGui.SetScrollY(0) end
+    if TH.toEnd and not busy then TH.toEnd = false; ImGui.SetScrollY(#q.show * step) end     -- a search ends at the newest line
     local n, _, high = #q.show, ImGui.GetContentRegionAvail()
     local first = math.max(0, math.min(n - 1, math.floor(ImGui.GetScrollY() / step)))
     local count = math.min(n - first, math.ceil((high or 400) / step) + 2)      -- only the lines in view are drawn
@@ -2117,7 +2224,7 @@ function TH.fightLog(t)                     -- the log of one fight
     if first > 0 then ImGui.Dummy(1, first * step - gap) end
     for i = first + 1, first + count do
         local l = q.show[i]
-        local s = l:sub(13, 20) .. '  ' .. l:sub(28)
+        local s = q.wide and l:sub(6, 20) .. '  ' .. l:sub(28) or l:sub(13, 20) .. '  ' .. l:sub(28)
         if l:find(' slain ', 28, true) then ImGui.TextColored(1, .42, .38, 1, s)
         elseif R.missed(l) then ImGui.TextColored(1, .72, .35, 1, s)
         elseif l:find(' to cast ', 28, true) then ImGui.TextColored(.62, .78, 1, 1, s)
@@ -2129,8 +2236,11 @@ end
 
 local function draw()
     if want.clip then                       -- the clipboard only answers while drawing
-        local ok = pcall(function() ImGui.SetClipboardText(want.clip) end)
-        want.clip, want.copied = nil, ok and 'Copied. Paste it with Ctrl+V.' or 'This MacroQuest cannot copy.'
+        local text = want.clip
+        want.clip = nil
+        pcall(function() ImGui.SetClipboardText(text) end)
+        local there = try(function() return ImGui.GetClipboardText() end, '')
+        if tostring(there):gsub('%s+', '') == text:gsub('%s+', '') then want.copied = 'yes' else want.clipFile = text end   -- look whether it is really there
     end
     if not shown then return end
     local small, t = O.small and not broken, not broken and TH.now() or nil
@@ -2167,16 +2277,16 @@ local function draw()
             if icon then TH.icon(t); return end
             pcall(function() local px, py = ImGui.GetWindowPos(); TH.at = { px, py } end)   -- where the icon goes the first time
             if R.note then ImGui.TextUnformatted(R.note)
-            elseif R.goal and not small and not t then ImGui.TextUnformatted('Reading old fights...') end
+            elseif R.goal and not small and not t then ImGui.TextUnformatted(string.format('Reading old fights... %d%%', TH.progress())) end
             if broken then drawPlain() elseif small then drawSmall() elseif t then drawThemed(t) else drawFull() end
         end)
         if err then failed(err) end
     end
     ImGui.End()
     if TH.finding and not small and not broken then
-        if x then ImGui.SetNextWindowPos(x + w + 6, y, ImGuiCond.FirstUseEver) end
+        if x then ImGui.SetNextWindowPos(x + w + (options and 256 or 6), y, ImGuiCond.FirstUseEver) end   -- beside the options, not on them
         local seen
-        TH.finding, seen = ImGui.Begin('LazDPS find###lazdps_find', true, bor(t and ImGuiWindowFlags.NoTitleBar or 0, ImGuiWindowFlags.AlwaysAutoResize, t and ImGuiWindowFlags.NoBackground or 0))
+        TH.finding, seen = ImGui.Begin('LazDPS find###lazdps_find2', true, bor(t and ImGuiWindowFlags.NoTitleBar or 0, ImGuiWindowFlags.AlwaysAutoResize, t and ImGuiWindowFlags.NoBackground or 0))
         if seen then
             local err = safely(function() if t then TH.back(t) end TH.find(t) end)
             if err then failed(err) end
@@ -2185,7 +2295,7 @@ local function draw()
     end
     if TH.logging and R.log and not small and not broken then
         if x then ImGui.SetNextWindowPos(x + w + 6, y + 200, ImGuiCond.FirstUseEver) end
-        ImGui.SetNextWindowSize(620, 420, ImGuiCond.FirstUseEver)
+        ImGui.SetNextWindowSize(690, 440, ImGuiCond.FirstUseEver)
         local seen
         TH.logging, seen = ImGui.Begin('LazDPS fight log###lazdps_log', true, bor(t and ImGuiWindowFlags.NoTitleBar or 0, t and ImGuiWindowFlags.NoBackground or 0))
         if seen then
@@ -2364,7 +2474,10 @@ while running do
         elseif os.time() > seek[2] then say('No log from %s. Is that character on this PC, logged in and on E3?', seek[1]); seek = nil end
     end
     local clock0, more = os.clock(), nil
-    repeat more = readLog() until not more or os.clock() - clock0 > (R.goal and BUDGET * 1.5 or BUDGET)
+    if want.find then R.search(want.find); want.find = nil end
+    local first = R.goal and (R.logSome(BUDGET * 2.5) or R.searchSome(BUDGET * 2.5))   -- what you asked for goes ahead of loading old fights
+    if first then more = true
+    else repeat more = readLog() until not more or os.clock() - clock0 > (R.goal and BUDGET * 1.5 or BUDGET) end
     if not more and R.goal then
         if R.again then R.goal = nil; dirty = true else 
             if #fights == 0 and not F and not R.asked and R.from > 0 and (R.mb or 0) < 48 then
@@ -2373,21 +2486,23 @@ while running do
             more = true
         end
     end
-    if want.find then R.search(want.find); want.find = nil end
     if want.flog then
         local f, S = pick or fights[#fights], want.flog
-        if S ~= true then R.openFight(R.log.f, S)
-        elseif TH.logging and R.log and R.log.f == f and f.over then TH.logging = false      -- the button closes it again
-        else R.openFight(f); TH.logging = f ~= nil end
+        if S == 'fight' then R.openFight(R.log and R.log.f or f, R.log and R.log.S)
+        elseif S == 'search' then R.searchLog()
+        elseif S ~= true then if R.log.wide then R.searchLog(S) else R.openFight(R.log.f, S) end
+        elseif TH.logging and R.log and not R.log.wide and R.log.f == f and f.over then TH.logging = false      -- the button closes it again
+        elseif f then R.openFight(f); TH.logging = true
+        else R.openNone(); TH.logging = true end
         want.flog = nil
     end
     if want.fcopy and R.log then
         want.clip = R.log.show[1] and table.concat(R.log.show, '\r\n') or nil
-        if not want.clip then say('Nothing to copy.') end
+        if not want.clip then say(R.log.busy and 'Still reading the log. Try again in a moment.' or 'No lines to copy.') end
         want.fcopy = nil
     end
     if want.fsave and R.log then R.saveFight(want.fsave); want.fsave = nil end
-    if not R.goal and (R.logSome(BUDGET) or R.searchSome(BUDGET)) then more = true end
+    if not R.goal and (R.logSome(BUDGET * 2.5) or R.searchSome(BUDGET * 2.5)) then more = true end
     if F and not more and os.time() - F.any > O.gap then closeFight() end
     if want.open then                       -- a fight out of the search
         local x = want.open
@@ -2405,13 +2520,16 @@ while running do
                 end
             end
         end
-        if best then want.pick = best else say('No damage to it could be counted in that fight.') end
+        if best then
+            want.pick = best
+            if not TH.noLog then TH.logging, TH.follow = true, true end      -- picking a fight opens its log when that window is up
+        else say('No damage to it could be counted in that fight.') end
         R.show = nil
     end
     if want.load then R.slice, R.show = nil, nil; R.asked = tonumber(want.load) ~= nil; restart(tonumber(want.load)); want.load = nil end
     if want.pick ~= nil then
         pick, pickMob, want.pick, dirty = want.pick or nil, nil, nil, true
-        if TH.logging then want.flog = nil; R.openFight(pick or fights[#fights]) end     -- the log follows the fight you pick
+        if TH.logging and (TH.follow or not (R.log and R.log.wide)) then want.flog, TH.follow = nil, nil; R.openFight(pick or fights[#fights]) end     -- the log follows the fight you pick
     end
     if want.step then                       -- the fight before or after the one on screen
         local now, to = pick or fights[#fights], nil
@@ -2466,7 +2584,12 @@ while running do
         if not want.clip then say('Nothing to copy yet.') end
         want.copy, dirty = nil, true
     end
-    if want.copied then say(want.copied); want.copied = nil end
+    if want.clipFile then want.copied = U.clipFile(want.clipFile) and 'yes' or 'no'; want.clipFile = nil end
+    if want.copied then
+        say(want.copied == 'yes' and 'Copied. Paste it with Ctrl+V.' or '\arCould not copy.\ax In the Log window you can save it to a file instead.')
+        TH.copied = want.copied == 'yes' and mq.gettime() + 2500 or nil
+        want.copied = nil
+    end
     if want.post then build(true); dirty = false; post(want.who); want.post, want.who, dirty = nil, nil, true end
     if out[1] and t >= nextOut then nextOut = t + 700; mq.cmd(out.cmd .. ' ' .. table.remove(out, 1)) end
     mq.doevents()
