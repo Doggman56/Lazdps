@@ -33,6 +33,8 @@
             /ldps big             the Big window
             /ldps scale 1.5       size of the small box, 0.7 to 3 (the - and + on it do the same)
             /ldps keep 30         seconds the small box keeps a fight after the mob dies (or: keep next, until the next fight)
+            /ldps compare         two groups, two people or two fights side by side
+            /ldps group Bob Fred  put Bob in Fred's group (remembered); /ldps group Bob auto goes back to the raid window
             /ldps groups          add up each raid group and compare them; again to go back to people
             /ldps top 5           how many names to show and post, 1 to 72 (or: top all)
             /ldps pet Fluffy Bob  say whose pet a named pet is (remembered). Two names is fine: /ldps pet Big Fluffy Bob
@@ -48,8 +50,8 @@
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.17'
-local WHATS_NEW = 'By group: every raid group added up, side by side. Click one to see who is in it.'   -- one line; people see it before they update
+local VERSION = '3.18'
+local WHATS_NEW = 'Compare: two groups, two people or two fights side by side. Groups you set by hand are remembered.'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/init.lua'   -- where updates come from
 
 local LOAD_MB   = { [1] = 75, [3] = 200, [6] = 300, [12] = 300, [0] = 300 }   -- hours to load at the start (0 = today) and the most MB for each
@@ -72,7 +74,7 @@ end
 local ME = tostring(try(function() return mq.TLO.Me.CleanName() end, 'Unknown'))
 local OWN = ME                             -- whose log the line being read is from ("You" in it means them)
 
-local O = { chan = 'group', only = false, small = false, icon = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, back = 6, panel = false, scale = 1, keep = 30, mode = 'damage', who = '', groups = false, grp = {} }   -- saved options
+local O = { chan = 'group', only = false, small = false, icon = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, back = 6, panel = false, scale = 1, keep = 30, mode = 'damage', who = '', groups = false, grp = {}, moved = {} }   -- saved options
 local began = os.time()                     -- the little box never shows a fight that ended before this
 local pets, manual = {}, {}                -- pet name in small letters -> owner; manual = the ones you set
 local whole = {}                           -- the log sometimes drops the space in a pet's name: "bigfluffy" -> "Big Fluffy"
@@ -91,6 +93,7 @@ local OPT = string.format('%s/lazdps_%s.txt', tostring(mq.configDir), ME)
 local function saveOptions()
     local fh = io.open(OPT, 'w'); if not fh then return end
     fh:write('chan=', O.chan, '\nwho=', O.who, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\ntheme=', O.theme, '\nsolid=', O.solid, '\nback=', O.back, '\npanel=', tostring(O.panel), '\nicon=', tostring(O.icon), '\ngroups=', tostring(O.groups), '\n')
+    for n, l in pairs(O.moved) do fh:write('put=', n, '>', l, '\n') end
     for n, l in pairs(O.grp) do fh:write('grp=', n, '>', l, '\n') end
     if O.log then fh:write('log=', O.log, '\n') end
     for p, o in pairs(manual) do fh:write('pet=', p, '>', o, '\n') end
@@ -121,6 +124,9 @@ do
             elseif k == 'grp' then
                 local n, l = v:match('^(%a+)>(%a+)$')
                 if n then O.grp[n] = l end
+            elseif k == 'put' then
+                local n, l = v:match('^(%a+)>(%a+)$')
+                if n then O.moved[n] = l end
             elseif k == 'pet' then
                 local p, o = v:match('^(.-)>(.+)$')
                 if p then p = p:lower(); manual[p], pets[p] = o, o; twoWord(p, o) end
@@ -215,14 +221,17 @@ local function fightAt(ts)
 end
 
 -- "Bob`s doppelganger" -> Bob, "doppelganger"
+local petOf
+do
 local PETWORD = { pet = true, doppelganger = true, warder = true, ward = true, familiar = true }
-local function petOf(name)
+function petOf(name)
     local o, what = name:match("^(%u%l+)[`']s (.+)$")
     if o and (pc[o] or (PETWORD[what] and not npc[o])) then return o, what end
     local own = pets[name:lower()]
     if own then return own, name end
     own = charm[name:lower()]
     if own then return own, name end
+end
 end
 -- A name nobody has introduced is judged by what it does: hitting mobs or trading heals with us speaks for it,
 -- trading blows with us speaks against it. One charmed player or stray hit is not enough to change sides.
@@ -665,14 +674,16 @@ local function readLine(ts, t)
     end
 end
 
+local stampOf, whenOf
+do
 local MONTH = { Jan = 1, Feb = 2, Mar = 3, Apr = 4, May = 5, Jun = 6, Jul = 7, Aug = 8, Sep = 9, Oct = 10, Nov = 11, Dec = 12 }
 local dayText, dayBase
-local function stampOf(l)                   -- [Fri Dec 25 21:05:43 2026] as a time
+function stampOf(l)                   -- [Fri Dec 25 21:05:43 2026] as a time
     local mon, day, h, m, sec, yr = l:match('^%[%a+ (%a+) +(%d+) (%d+):(%d+):(%d+) (%d+)%]')
     if not MONTH[mon or ''] then return nil end
     return os.time({ year = tonumber(yr), month = MONTH[mon], day = tonumber(day), hour = 12, min = 0, sec = 0 }) - 43200 + h * 3600 + m * 60 + sec
 end
-local function whenOf(l)                    -- [Fri Dec 25 21:05:43 2026] text; the day is only worked out when it changes
+function whenOf(l)                    -- [Fri Dec 25 21:05:43 2026] text; the day is only worked out when it changes
     if #l < 29 or l:byte(1) ~= 91 or l:byte(26) ~= 93 then return end
     local d = l:sub(6, 11) .. l:sub(22, 25)
     if d ~= dayText then
@@ -682,6 +693,7 @@ local function whenOf(l)                    -- [Fri Dec 25 21:05:43 2026] text; 
     end
     local h, m, s = tonumber(l:sub(13, 14)), tonumber(l:sub(16, 17)), tonumber(l:sub(19, 20))
     if h and m and s then return dayBase + h * 3600 + m * 60 + s end
+end
 end
 
 -- ------------------------------------------------------------ the log file
@@ -1212,9 +1224,11 @@ local function short(n)
     return string.format('%d', n)
 end
 local function clock(s) return string.format('%d:%02d', math.floor(s / 60), s % 60) end
+local title
+do
 local TRASH = { ['Slumbering Audience Member'] = true }   -- trash with a name; add more here
 local function isNamed(n) return not TRASH[n] and not n:find('^[Aa]n? ') and not n:find("[`']s ") end   -- "a bat" and somebody's pet are not
-local function title(f)                     -- the named if there is one, else the mob that took the most
+function title(f)                     -- the named if there is one, else the mob that took the most
     local best, n, named = nil, 0, false
     for _, m in pairs(f.mobs) do
         if m.dmg > 0 and not (pc[m.name] or friend[m.name]) then
@@ -1225,6 +1239,7 @@ local function title(f)                     -- the named if there is one, else t
     end
     if not best then return 'Nothing hit', 0, false end
     return best.name .. (n > 1 and string.format(' +%d', n - 1) or ''), n, named
+end
 end
 local function summary(f)                   -- one line of the fight list; worked out again only when something in it changed
     local key = string.format('%s %s %s %s', f.sum or 0, #(f.deaths or {}), stat.sides or 0, tostring(O.only))
@@ -1370,7 +1385,7 @@ local function build(posting)
             local map, by, list, order = f.grp or O.grp, {}, {}, {}
             for _, r in ipairs(v.rows) do
                 local who = r.owner or r.name
-                local k = stat.moved and stat.moved[who] or map[who] or ''
+                local k = O.moved[who] and (O.moved[who] == who and who or O.moved[O.moved[who]] or map[O.moved[who]] or O.moved[who]) or map[who] or ''
                 local w = by[k]
                 if not w then
                     w = { name = k == '' and 'No group' or k .. (k:sub(-1) == 's' and "'" or "'s") .. ' group', key = k, isGroup = true, known = true, dmg = 0, list = {}, active = 0 }
@@ -1410,6 +1425,7 @@ local function queue(head, parts)
     out[#out + 1] = line
     out.cmd = out.to and '/tell ' .. out.to or O.chan == 'tell' and '/tell ' .. O.who or CHAN[O.chan] or '/g'
 end
+U.queue = queue
 function U.where() return O.chan == 'tell' and (O.who ~= '' and O.who or 'one person') or O.chan end     -- "group", or whose tells
 function U.canPost(to)                      -- to = one person, just this once
     out.to = to
@@ -1488,6 +1504,159 @@ function U.copyText(name)                   -- what the Copy buttons put on the 
         for i, r in ipairs(V.rows) do t[#t + 1] = string.format('%d. %s: %s %s, %s (%.0f%%)', i, r.name, short(r.dps), m.per, short(r.dmg), 100 * r.share) end
     end
     return t[3] and table.concat(t, '\n')
+end
+
+-- ------------------------------------------------------------ comparing two of something
+local CMP = { kind = 'groups', who = 'Everyone' }        -- a, b = the names picked; fa, fb = two fights
+do
+local CLASSNAME = { WAR = 'Warrior', CLR = 'Cleric', PAL = 'Paladin', RNG = 'Ranger', SHD = 'Shadow Knight', DRU = 'Druid', MNK = 'Monk', BRD = 'Bard',
+    ROG = 'Rogue', SHM = 'Shaman', NEC = 'Necromancer', WIZ = 'Wizard', MAG = 'Magician', ENC = 'Enchanter', BST = 'Beastlord', BER = 'Berserker' }
+function CMP.rows(f, grouped, all)          -- what build() makes of any fight, without touching the window
+    local keep = { V, pick, pickMob, O.groups, O.only, O.small, hideAt, O.mode }
+    pick, O.groups, O.only, O.small = f, grouped, false, false
+    if all then pickMob = nil end
+    if O.mode == 'deaths' then O.mode = 'damage' end
+    local ok, err = pcall(build, true)
+    local v = V
+    V, pick, pickMob, O.groups, O.only, O.small, hideAt, O.mode = keep[1], keep[2], keep[3], keep[4], keep[5], keep[6], keep[7], keep[8]
+    if not ok then error(err, 0) end
+    return v
+end
+function CMP.pet(k) return (k:gsub('^%b() ', '(pet) ')) end          -- so that two people's pets line up
+local function byDps(a, b) if a.top ~= b.top then return a.top > b.top end return a.name < b.name end
+local function pair(name, l, r, key)
+    local a, b = l and l.dps or 0, r and r.dps or 0
+    return { name = name, l = l, r = r, a = a, b = b, top = math.max(a, b), key = key }
+end
+function CMP.byClass(L, R)                  -- monk against monk; whoever is left over by damage
+    local out, spare = {}, {}
+    local function sorted(list) local by = {}; for _, x in ipairs(list) do local c = CMP.classOf(x) or '?'; by[c] = by[c] or {}; table.insert(by[c], x) end return by end
+    local l, r = sorted(L), sorted(R)
+    local restL, restR = {}, {}
+    for c, list in pairs(l) do for i, x in ipairs(list) do
+        if c ~= '?' and r[c] and r[c][i] then out[#out + 1] = pair(CLASSNAME[c] or c, x, r[c][i], c) else restL[#restL + 1] = x end
+    end end
+    for c, list in pairs(r) do for i, x in ipairs(list) do if c == '?' or not (l[c] and l[c][i]) then restR[#restR + 1] = x end end end
+    local function down(a, b) if a.dmg ~= b.dmg then return a.dmg > b.dmg end return a.name < b.name end
+    table.sort(restL, down); table.sort(restR, down)
+    for i = 1, math.max(#restL, #restR) do
+        local x, y = restL[i], restR[i]
+        local n = {}
+        for _, z in ipairs({ x or false, y or false }) do if z then n[#n + 1] = CMP.classOf(z) or '?' end end
+        out[#out + 1] = pair(table.concat(n, ' / '), x, y)
+    end
+    table.sort(out, byDps)
+    return out
+end
+function CMP.byName(L, R, secsL, secsR)     -- the same name on both sides: abilities, or people in two fights
+    local by, out = {}, {}
+    for side, list in ipairs({ L, R }) do
+        for _, z in ipairs(list) do
+            local k = secsL and CMP.pet(z.name) or z.name
+            local p = by[k]
+            if not p then p = { name = k }; by[k], out[#out + 1] = p, p end
+            local d = secsL and z.dmg / (side == 1 and secsL or secsR) or z.dps
+            local x = p[side] or { name = z.name, dps = 0, dmg = 0, src = z }
+            x.dps, x.dmg = x.dps + d, x.dmg + z.dmg
+            p[side] = x
+        end
+    end
+    for i, p in ipairs(out) do out[i] = pair(p.name, p[1], p[2]) end
+    table.sort(out, byDps)
+    return out
+end
+function CMP.facts(x)                       -- crit rate, biggest hit and so on of one person
+    local h, c, m, top = 0, 0, 0, 0
+    for _, z in ipairs(x.list or {}) do h, c, m, top = h + z.hits, c + z.crits, m + z.miss, math.max(top, z.max) end
+    return { active = x.active, crit = h > 0 and c / h or 0, avoid = h + m > 0 and m / (h + m) or 0, max = top }
+end
+local function find(rows, name) for _, x in ipairs(rows) do if x.name == name then return x end end end
+function CMP.make()                         -- everything the window shows, worked out away from the drawing
+    local D = { rows = {}, names = {}, kind = CMP.kind, mode = MODE[O.mode ~= 'deaths' and O.mode or 'damage'] }
+    if CMP.kind ~= 'fights' then
+        local f = V.f
+        if not f then return D end
+        local v = CMP.rows(f, CMP.kind == 'groups')
+        for _, x in ipairs(v.rows) do D.names[#D.names + 1] = x.name end
+        D.title, D.secsA, D.secsB = v.title, v.secs, v.secs
+        local mine, a, b
+        if CMP.kind == 'groups' then
+            for _, x in ipairs(v.rows) do for _, p in ipairs(x.list) do if p.name == ME then mine = x.name end end end
+            a = find(v.rows, CMP.ga or '') or find(v.rows, mine or '') or v.rows[1]
+            b = find(v.rows, CMP.gb or '')
+            if not b or b == a then b = nil; for _, x in ipairs(v.rows) do if x ~= a and (not b or b.key == '') then b = x end end end
+        else
+            a = find(v.rows, CMP.a or '') or find(v.rows, ME) or v.rows[1]
+            b = find(v.rows, CMP.b or '')
+            if not b or b == a then
+                b = nil
+                for _, x in ipairs(v.rows) do if x ~= a and CMP.classOf(x) and CMP.classOf(x) == CMP.classOf(a) then b = x; break end end
+                if not b then for _, x in ipairs(v.rows) do if x ~= a then b = x; break end end end
+            end
+        end
+        D.a, D.b = a, b
+        if not (a and b) then return D end
+        D.nameA, D.nameB = a.name, b.name
+    else
+        local fa, fb = CMP.fa or V.f, CMP.fb
+        if not fb then                      -- the last time we fought the same thing, else the fight before
+            for i = #fights, 1, -1 do
+                local x = fights[i]
+                if x ~= fa and fa and title(x) == title(fa) then fb = x; break end
+            end
+        end
+        D.fa, D.fb = fa, fb
+        if not (fa and fb) then return D end
+        local va, vb = CMP.rows(fa, false, true), CMP.rows(fb, false, true)
+        local ga, gb = CMP.rows(fa, true, true), CMP.rows(fb, true, true)
+        local seen = { Everyone = true }
+        D.names[1] = 'Everyone'
+        for _, list in ipairs({ ga.rows, va.rows, vb.rows }) do for _, x in ipairs(list) do if not seen[x.name] then seen[x.name] = true; D.names[#D.names + 1] = x.name end end end
+        local who = seen[CMP.who] and CMP.who or 'Everyone'
+        local function side(v, g)
+            if who == 'Everyone' then return { name = 'Everyone', dps = v.dps, dmg = v.total, list = v.rows, isGroup = true } end
+            return find(g.rows, who) or find(v.rows, who)
+        end
+        D.who, D.a, D.b = who, side(va, ga), side(vb, gb)
+        D.nameA, D.nameB = summary(fa).text, summary(fb).text
+        D.title, D.secsA, D.secsB = who, va.secs, vb.secs
+        if not (D.a and D.b) then return D end
+    end
+    local a, b = D.a, D.b
+    if a.isGroup then
+        D.people = true
+        D.rows = CMP.kind == 'groups' and CMP.byClass(a.list, b.list) or CMP.byName(a.list, b.list)
+        D.each = { a.dps / math.max(1, #a.list), b.dps / math.max(1, #b.list) }
+    else
+        D.rows = CMP.byName(a.list, b.list, D.secsA, D.secsB)
+        D.factsA, D.factsB = CMP.facts(a), CMP.facts(b)
+    end
+    D.best = math.max(1, D.rows[1] and D.rows[1].top or 1)
+    -- one line that says where the difference is
+    local worst, only = {}, {}
+    for _, p in ipairs(D.rows) do
+        if p.l and p.r and p.a < p.b then worst[#worst + 1] = p end
+        if not p.l and p.b > .02 * b.dps then only[#only + 1] = p.name end
+    end
+    table.sort(worst, function(x, y) return x.b - x.a > y.b - y.a end)
+    local t = {}
+    for i = 1, math.min(2, #worst) do t[i] = string.format('%s (-%s)', worst[i].name, short(worst[i].b - worst[i].a)) end
+    D.note = #only > 0 and not D.people and 'Only on the right: ' .. table.concat(only, ', ', 1, math.min(3, #only)) or t[1] and 'Behind most on: ' .. table.concat(t, ', ') or 'Ahead on everything'
+    return D
+end
+end
+function CMP.words(lines)                   -- to post (one line) or to copy (a line each)
+    local D = CMP.D
+    if not (D and D.a and D.b) then return nil end
+    local head = D.kind == 'fights' and string.format('%s: %s vs %s', D.who, D.nameA, D.nameB) or string.format('%s vs %s on %s, %s', D.nameA, D.nameB, D.title, clock(D.secsA))
+    local t = { string.format('Total %s vs %s %s', short(D.a.dps), short(D.b.dps), D.mode.per) }
+    for i, p in ipairs(D.rows) do
+        if not lines and i > 8 then break end
+        local n = D.people and D.kind == 'groups' and string.format('%s (%s, %s)', p.name, p.l and p.l.name or 'nobody', p.r and p.r.name or 'nobody') or p.name
+        t[#t + 1] = string.format('%s %s vs %s', n, short(p.a), short(p.b))
+    end
+    if lines then return head .. '\n' .. table.concat(t, '\n') end
+    return head .. ' |', t
 end
 
 -- ------------------------------------------------------------ window
@@ -1741,6 +1910,7 @@ end
 
 local PLAIN = { .75, .75, .75 }             -- class not known
 local function classOf(r) return class[r.name] or guess[r.name] end
+function CMP.classOf(r) return class[r.name] or guess[r.name] or r.owner and (class[r.owner] or guess[r.owner]) or nil end
 local function colorOf(r) return COLOR[r.color or r.isGroup and '-' or classOf(r) or r.owner and classOf({ name = r.owner }) or ''] or PLAIN end
 local function setMode(m) O.mode = m; dirty = true end
 local function label(r, i) return string.format('%d. %s%s', i, r.name, classOf(r) and ' ' .. classOf(r) or '') end
@@ -1786,12 +1956,11 @@ function TH.group(r)                        -- one raid group, opened: who is in
             local who, list = x.owner or x.name, { 'Choose' }
             for _, k in ipairs(V.keys) do if k ~= r.key then list[#list + 1] = k end end
             if r.key ~= who then list[#list + 1] = who end
-            if stat.moved and stat.moved[who] then list[#list + 1] = 'Back' end
+            if O.moved and O.moved[who] then list[#list + 1] = 'Back' end
             ImGui.AlignTextToFramePadding(); ImGui.TextUnformatted('Move ' .. who .. ' to the group of'); ImGui.SameLine()
             CTL.pick('mover', 120, 'Choose', list, function(k) return k == who and 'his own' or k == 'Back' and 'back where he was' or k end, function(k)
                 if k == 'Choose' then return end
-                stat.moved = stat.moved or {}
-                stat.moved[who], TH.mover, dirty = k ~= 'Back' and k or nil, nil, true
+                O.moved[who], TH.mover, dirty, want.save = k ~= 'Back' and k or nil, nil, true, true
             end)
         end
     end
@@ -2005,6 +2174,7 @@ local function drawThemed(t)                -- title row, tabs, fight, bars, and
         ImGui.PushStyleColor(ImGuiCol.Button, c[1], c[2], c[3], 1); opens(true, popColor)
         if ImGui.Button('By group') then want.groups = true end
         shut(); shut()
+        ImGui.SameLine(0, 3); if ImGui.Button('Compare') then TH.comparing = not TH.comparing end
     end
     if ImGui.Button('<') then want.step = -1 end
     ImGui.SameLine(0, 3); if ImGui.Button('>') then want.step = 1 end
@@ -2055,6 +2225,7 @@ local function drawFull()
         if ImGui.Button(m == O.mode and '[' .. MODE[m].name .. ']' or MODE[m].name) then setMode(m) end
     end
     ImGui.SameLine(); if ImGui.Button(O.groups and '[By group]' or 'By group') then want.groups = true end
+    ImGui.SameLine(); if ImGui.Button('Compare') then TH.comparing = not TH.comparing end
     if ImGui.Button('<') then want.step = -1 end
     ImGui.SameLine(); if ImGui.Button('>') then want.step = 1 end
     ImGui.SameLine()
@@ -2097,8 +2268,10 @@ local function drawFull()
 end
 
 -- With no background behind it, text gets a black edge so it can be read over anything
+local edge
+do
 local edges = true
-local function edge(text, down)
+function edge(text, down)
     if not edges then return end
     edges = pcall(function()
         local x, y = ImGui.GetCursorScreenPos()
@@ -2107,6 +2280,7 @@ local function edge(text, down)
         local list, black = ImGui.GetWindowDrawList(), IM_COL32(0, 0, 0, 255)
         for _, o in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 }, { 1, 1 } }) do list:AddText(ImVec2(x + o[1], y + o[2]), black, text) end
     end)
+end
 end
 local function edged(c, text, down) edge(text, down); ImGui.TextColored(c[1], c[2], c[3], 1, text) end
 
@@ -2344,6 +2518,127 @@ function TH.fightLog(t)                     -- the log of one fight, or a search
     shut()
 end
 
+function CMP.fit(text, w)                   -- shorten a name to the room there is
+    if TH.width(text) <= w then return text end
+    CMP.short = CMP.short or {}
+    local k = text .. math.floor(w)
+    if not CMP.short[k] then
+        local n = #text
+        while n > 1 and TH.width(text:sub(1, n) .. '..') > w do n = n - 1 end
+        CMP.short[k] = text:sub(1, n) .. '..'
+    end
+    return CMP.short[k]
+end
+function CMP.line(t, o)                     -- one line: the left bar grows to the left, the right one to the right, what it is in between
+    local x, y = ImGui.GetCursorScreenPos()
+    if type(x) ~= 'number' then x, y = x.x, x.y end
+    local full, h = ImGui.GetContentRegionAvail(), ImGui.GetTextLineHeight() + 4
+    local list, side, mid = ImGui.GetWindowDrawList(), 62, o.mid
+    local w = full - side
+    local half = math.max(40, (w - mid) / 2)
+    local a, b = x + half, x + half + mid
+    local text, dim, track = t and t.text or { .9, .9, .9 }, t and t.dim or { .65, .65, .65 }, t and t.track or { .05, .05, .06 }
+    if type(text) == 'string' then text = CMP.rgb(text) end
+    if type(dim) == 'string' then dim = CMP.rgb(dim) end
+    if type(track) == 'string' then track = CMP.rgb(track) end
+    local function put(tx, s, c) list:AddText(ImVec2(math.floor(tx), math.floor(y + 2)), TH.u32(c), s) end
+    if o.back then list:AddRectFilled(ImVec2(x - 3, y - 1), ImVec2(x + full + 3, y + h + 1), TH.u32(o.back, .45), 3) end
+    if o.best then
+        local round, room = t and t.bars or 3, .68   -- a full bar still leaves room for a name
+        if o.nameA == nil then room = 1 end
+        list:AddRectFilled(ImVec2(x, y), ImVec2(a, y + h), TH.u32(track), round)
+        list:AddRectFilled(ImVec2(b, y), ImVec2(b + half, y + h), TH.u32(track), round)
+        local function dark(c) return { c[1] * .62, c[2] * .62, c[3] * .62 } end
+        if o.a > 0 then list:AddRectFilled(ImVec2(a - half * room * o.a / o.best, y), ImVec2(a, y + h), TH.u32(dark(o.colorA)), round) end
+        if o.b > 0 then list:AddRectFilled(ImVec2(b, y), ImVec2(b + half * room * o.b / o.best, y + h), TH.u32(dark(o.colorB)), round) end
+        if o.nameA then
+            local s = CMP.fit(o.nameA, half * .32 - 8); put(x + 5, s, text)
+            s = CMP.fit(o.nameB, half * .32 - 8); put(b + half - 5 - TH.width(s), s, text)
+        end
+    end
+    put(a - 6 - TH.width(o.textA), o.textA, { 1, 1, 1 }); put(b + 6, o.textB, { 1, 1, 1 })
+    local s = CMP.fit(o.text, mid - 8); put((a + b) / 2 - TH.width(s) / 2, s, o.best and text or dim)
+    local d = o.diff or (o.a >= o.b and '+' or '-') .. short(math.abs(o.a - o.b))
+    local up = o.up; if up == nil then up = o.a >= o.b end
+    put(x + full - TH.width(d), d, up and { .40, .88, .54 } or { 1, .48, .41 })
+    ImGui.Dummy(full, h)
+end
+function CMP.rgb(h) return { tonumber(h:sub(1, 2), 16) / 255, tonumber(h:sub(3, 4), 16) / 255, tonumber(h:sub(5, 6), 16) / 255 } end
+function CMP.window(t)
+    local D = CMP.D
+    local gold = t and t.edge or { .60, .62, .70 }
+    ImGui.AlignTextToFramePadding()
+    if t then ImGui.TextColored(t.hi[1], t.hi[2], t.hi[3], 1, 'Compare') else ImGui.TextUnformatted('Compare') end
+    for _, k in ipairs({ { 'groups', 'Groups' }, { 'people', 'People' }, { 'fights', 'Two fights' } }) do
+        ImGui.SameLine()
+        local on = CMP.kind == k[1]
+        if ImGui.Button((on and '[' .. k[2] .. ']' or k[2]) .. '###cmp' .. k[1]) then CMP.kind, CMP.D, CMP.v = k[1], nil, nil end
+    end
+    ImGui.SameLine(0, 24)
+    if ImGui.Button('Post to ' .. U.where() .. '###cmppost') then want.cmp = 'post' end
+    ImGui.SameLine(); if ImGui.Button((TH.copyName('Compare') == 'Copied!' and 'Copied!' or 'Copy') .. '###cmpcopy') then want.cmp, TH.copiedBy = 'copy', 'Compare' end
+    ImGui.SameLine(); if ImGui.Button('Close###cmpclose') then TH.comparing = false end
+    if not D or D.kind ~= CMP.kind then ImGui.TextUnformatted('Working it out...'); return end
+    local w = (ImGui.GetContentRegionAvail() - 40) / 2
+    local again = function() CMP.v = nil end
+    if D.kind == 'fights' then
+        local list, name = {}, function(f) return f and summary(f).text or 'Pick a fight' end
+        if CMP.fa then list[1] = CMP.fa end
+        if CMP.fb and CMP.fb ~= CMP.fa then list[#list + 1] = CMP.fb end
+        for _, x in ipairs(V.list) do if x.f ~= CMP.fa and x.f ~= CMP.fb then list[#list + 1] = x.f end end
+        local function named(f) return f and name(f) .. (f.n and '##f' .. f.n .. f.first or '') or name(f) end
+        CTL.pick('cmpfa', w, D.fa, list, named, function(f) CMP.fa = f; again() end)
+        ImGui.SameLine(); ImGui.TextUnformatted('vs'); ImGui.SameLine()
+        CTL.pick('cmpfb', w, D.fb, list, named, function(f) CMP.fb = f; again() end)
+        CTL.pick('cmpwho', 160, D.who or 'Everyone', D.names[1] and D.names or { 'Everyone' }, tostring, function(n) CMP.who = n; again() end)
+        ImGui.SameLine()
+        if CMP.fa then if ImGui.Button('Let go of the left fight') then CMP.fa = nil; again() end
+        elseif ImGui.Button('Keep this fight on the left') then CMP.fa = V.f; again() end
+        if not D.fb then ImGui.TextWrapped('Pick the other fight above. For one from another day: keep this one on the left, press Find, click the old fight, then pick it on the right.') return end
+        if not (D.a and D.b) then ImGui.TextUnformatted((D.who or '') .. ' is not in both fights.') return end
+    else
+        local g = D.kind == 'groups'
+        if not (D.a and D.b) then ImGui.TextWrapped(g and 'There are not two groups in this fight. Groups come from your raid window, or type /ldps group Bob Fred to put Bob in the group of Fred.' or 'There are not two people in this fight.') return end
+        CTL.pick('cmpa', w, D.nameA, D.names, tostring, function(n) if g then CMP.ga = n else CMP.a = n end again() end)
+        ImGui.SameLine(); ImGui.TextUnformatted('vs'); ImGui.SameLine()
+        CTL.pick('cmpb', w, D.nameB, D.names, tostring, function(n) if g then CMP.gb = n else CMP.b = n end again() end)
+        local s = D.title .. '   ' .. clock(D.secsA) .. (g and '   click a line to see those two ability by ability' or '')
+        if t then ImGui.TextColored(t.dim[1], t.dim[2], t.dim[3], 1, s) else ImGui.TextUnformatted(s) end
+    end
+    ImGui.Separator()
+    ImGui.BeginChild('##cmpbody', 0, -(ImGui.GetTextLineHeight() + 12))
+    opens(true, endChild)
+    local mid, best = D.people and 110 or 150, math.max(D.a.dps, D.b.dps, 1)
+    CMP.line(t, { mid = mid, a = D.a.dps, b = D.b.dps, best = best, colorA = gold, colorB = gold, text = 'Total ' .. D.mode.per, textA = short(D.a.dps), textB = short(D.b.dps) })
+    if D.each then CMP.line(t, { mid = mid, a = D.each[1], b = D.each[2], best = math.max(D.each[1], D.each[2], 1), colorA = gold, colorB = gold, text = 'Per person', textA = short(D.each[1]), textB = short(D.each[2]) }) end
+    if D.kind == 'fights' then CMP.line(t, { mid = mid, a = D.secsB, b = D.secsA, text = 'Length', textA = clock(D.secsA), textB = clock(D.secsB), diff = (D.secsA > D.secsB and '+' or '-') .. clock(math.abs(D.secsA - D.secsB)) }) end
+    if D.factsA then
+        local function pct(text, a, b, less) CMP.line(t, { mid = mid, a = a, b = b, text = text, textA = string.format('%.0f%%', 100 * a), textB = string.format('%.0f%%', 100 * b), diff = string.format('%+.0f%%', 100 * (a - b)), up = less and a <= b or not less and a >= b }) end
+        local x, y = D.factsA, D.factsB
+        if D.mode == MODE.damage then pct('Hitting', x.active or 0, y.active or 0) end
+        if D.mode ~= MODE.tanking then pct('Crit rate', x.crit, y.crit) end
+        if x.avoid > 0 or y.avoid > 0 then pct('Avoided', x.avoid, y.avoid, D.mode ~= MODE.tanking) end
+        CMP.line(t, { mid = mid, a = x.max, b = y.max, text = 'Biggest', textA = short(x.max), textB = short(y.max) })
+    end
+    ImGui.Separator()
+    for i = 1, math.min(#D.rows, 40) do
+        local p = D.rows[i]
+        local function color(x, other) return D.people and colorOf(x and (x.src or x) or other and (other.src or other) or {}) or colorOf(D.a.isGroup and {} or x == p.r and D.b or D.a) end
+        local names = D.kind == 'groups'
+        CMP.line(t, { mid = mid, a = p.a, b = p.b, best = D.best, colorA = color(p.l, p.r), colorB = color(p.r, p.l), text = p.name,
+            nameA = names and (p.l and p.l.name or 'nobody') or nil, nameB = names and (p.r and p.r.name or 'nobody') or nil,
+            textA = p.l and short(p.a) or 'none', textB = p.r and short(p.b) or 'none',
+            back = not D.people and not p.l and p.b > .02 * D.b.dps and { .45, .16, .13 } or nil })
+        if D.people and p.l and p.r and clicked() then
+            if D.kind == 'groups' then CMP.kind, CMP.a, CMP.b = 'people', p.l.name, p.r.name else CMP.who = p.name end
+            CMP.D, CMP.v = nil, nil
+        end
+    end
+    shut()
+    ImGui.Separator()
+    if t then ImGui.TextColored(t.dim[1], t.dim[2], t.dim[3], 1, D.note or '') else ImGui.TextUnformatted(D.note or '') end
+end
+
 local function draw()
     if want.clip then                       -- the clipboard only answers while drawing
         local text = want.clip
@@ -2399,6 +2694,17 @@ local function draw()
         TH.finding, seen = ImGui.Begin('LazDPS find###lazdps_find2', true, bor(t and ImGuiWindowFlags.NoTitleBar or 0, ImGuiWindowFlags.AlwaysAutoResize, t and ImGuiWindowFlags.NoBackground or 0))
         if seen then
             local err = safely(function() if t then TH.back(t) end TH.find(t) end)
+            if err then failed(err) end
+        end
+        ImGui.End()
+    end
+    if TH.comparing and not small and not broken then
+        if x then ImGui.SetNextWindowPos(x + w + 6, y, ImGuiCond.FirstUseEver) end
+        ImGui.SetNextWindowSize(690, 440, ImGuiCond.FirstUseEver)
+        local seen
+        TH.comparing, seen = ImGui.Begin('LazDPS compare###lazdps_compare', true, bor(t and ImGuiWindowFlags.NoTitleBar or 0, t and ImGuiWindowFlags.NoBackground or 0))
+        if seen then
+            local err = safely(function() if t then TH.back(t) end CMP.window(t) end)
             if err then failed(err) end
         end
         ImGui.End()
@@ -2559,7 +2865,16 @@ mq.bind('/ldps', function(a, b, c, ...)
         elseif b:match('^%a+$') then want.to = cap(b) end      -- a name: a tell, this once
         want.post = true
     elseif a == 'copy' then want.copy = true
-    elseif a == 'groups' or a == 'group' then want.groups = true
+    elseif a == 'compare' then TH.comparing, want.view = not TH.comparing, 'big'
+    elseif a == 'groups' or a == 'group' and not b then want.groups = true
+    elseif a == 'group' then
+        b, c = cap(tostring(b):lower()), cap(tostring(c or ''):lower())
+        if not b:match('^%u%l+$') or not c:match('^%u%l+$') then say('Use: /ldps group Bob Fred to put Bob in the group of Fred, or /ldps group Bob auto')
+        else
+            O.moved[b] = c ~= 'Auto' and c or nil
+            want.save, dirty = true, true
+            say(c == 'Auto' and '%s is in the group the raid window says.' or '%s counts in the group of %s.', b, c)
+        end
     elseif a == 'log' and not b then want.flog = true; want.view = 'big'
     elseif a == 'find' then
         TH.finding, want.view = true, 'big'
@@ -2584,7 +2899,7 @@ mq.bind('/ldps', function(a, b, c, ...)
         else say('Themes: %s', table.concat(TH.ORDER, ', ')) end
     elseif a == 'update' then want.update = true
     elseif a == 'stop' then running = false
-    else say('/ldps, damage, healing, tanking, deaths, post [group|raid|guild|say|a name], copy, groups, find <mob>, log, small, big, icon, pet <pet> <owner>, top <number or all>, keep <seconds or next>, second <name or off>, scale <0.7 to 3>, gap <seconds>, load <MB>, log <file>, theme <name>, update, stop') end
+    else say('/ldps, damage, healing, tanking, deaths, post [group|raid|guild|say|a name], copy, groups, compare, find <mob>, log, small, big, icon, pet <pet> <owner>, top <number or all>, keep <seconds or next>, second <name or off>, scale <0.7 to 3>, gap <seconds>, load <MB>, log <file>, theme <name>, update, stop') end
 end)
 
 look()
@@ -2717,6 +3032,20 @@ while running do
     if dirty and not O.icon and t >= nextBuild then nextBuild = t + 500; dirty = false; build() end
     if want.groups then O.groups, open1, TH.mover, want.groups, want.save, dirty = not O.groups, nil, nil, nil, true, true end
     if F and stat.inRaid and not R.goal and not more then F.grp = O.grp end      -- the groups as they are in this fight
+    if TH.comparing and not R.goal and CMP.v ~= V and t >= (CMP.next or 0) then       -- only when something in the window changed
+        CMP.next, CMP.v = t + 500, V
+        CMP.D = CMP.make()
+    end
+    if want.cmp then
+        if want.cmp == 'copy' then
+            want.clip = CMP.words(true)
+            if not want.clip then say('Nothing to copy yet.') end
+        elseif not out[1] and U.canPost() then
+            local head, parts = CMP.words()
+            if head then U.queue(head, parts) else say('Nothing to post yet.') end
+        end
+        want.cmp = nil
+    end
     if want.copy then
         build(true)
         want.clip = U.copyText(want.copy ~= true and want.copy or nil)
