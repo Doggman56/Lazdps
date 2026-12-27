@@ -21,7 +21,7 @@ It turns that character's log on by itself. Run it on one character only.
 - **Big window:** damage, healing, tanking and deaths. Click a name for their abilities, or a death to see what killed them.
 - **Older fights:** open the list at the top, or step with < and >. Nameds are gold.
 - **Find:** type part of a mob's name and it lists every fight with it in your whole log. Click one to open it, along with every log line of that fight.
-- **Log:** every log line of the fight you are looking at, or a search of the last 8 hours, 24 hours, 7, 14 or 30 days, or the whole log. Two search words with And / Or / Excluding, then a filter that includes or excludes from the results. You can also show just missed casts, casting or deaths. Copy the lines or save them to a file. Chat is left out unless you tick Chat.
+- **Log:** every log line of the fight you are looking at, or a search of the last 8 hours, 24 hours, 7, 14 or 30 days, or the whole log. Two search words with And / Or / Excluding, then a filter that includes or excludes from the results. You can also show just missed casts, casting or deaths. Copy the lines or save them to a file, or click up to five to post just those in chat. Chat is left out unless you tick Chat.
 - **Pet with no owner?** Click its name and pick whose it is.
 - **Tank dies or gets ported?** Options > Second log. Pick another of your characters on the same PC, running E3. Whatever your tank missed gets filled in, and nothing is counted twice.
 - **Updates:** when a new version is out, an Update button shows up in the Big window. Your old version is kept as a backup.
@@ -32,6 +32,7 @@ It turns that character's log on by itself. Run it on one character only.
 | `/ldps` | show or hide |
 | `/ldps small`, `/ldps big`, `/ldps icon` | switch between the three |
 | `/ldps post raid` | post the fight (or group, guild, say) |
+| `/ldps post Bob` | send it to one person |
 | `/ldps copy` | copy the fight, then paste it into Discord or anywhere with Ctrl+V (or press Copy) |
 | `/ldps find Vasella` | every fight with that mob in the log |
 | `/ldps log` | the log lines of this fight, or search the whole log |

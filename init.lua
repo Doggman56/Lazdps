@@ -24,6 +24,7 @@
   Commands: /ldps                 show / hide
             /ldps damage | healing | tanking | deaths     which one to show
             /ldps post [group|raid|guild|say]
+            /ldps post Bob        send it to one person
             /ldps copy            copy the fight, to paste into Discord or anywhere else (Ctrl+V)
             /ldps log             the log of the fight you are looking at, or a search of the whole log: two words, a time, a results filter
             /ldps find Vasella    every fight with that mob in the whole log; click one to open it (part of a name is enough)
@@ -46,8 +47,8 @@
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.15'
-local WHATS_NEW = 'Log now searches one fight or the whole log: And / Or / Excluding, how far back, and a filter on the results.'   -- one line; people see it before they update
+local VERSION = '3.16'
+local WHATS_NEW = 'Post to one person: /ldps post Bob. Click lines in the Log window to post or copy just those.'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/init.lua'   -- where updates come from
 
 local LOAD_MB   = { [1] = 75, [3] = 200, [6] = 300, [12] = 300, [0] = 300 }   -- hours to load at the start (0 = today) and the most MB for each
@@ -70,7 +71,7 @@ end
 local ME = tostring(try(function() return mq.TLO.Me.CleanName() end, 'Unknown'))
 local OWN = ME                             -- whose log the line being read is from ("You" in it means them)
 
-local O = { chan = 'group', only = false, small = false, icon = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, back = 6, panel = false, scale = 1, keep = 30, mode = 'damage' }   -- saved options
+local O = { chan = 'group', only = false, small = false, icon = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, back = 6, panel = false, scale = 1, keep = 30, mode = 'damage', who = '' }   -- saved options
 local began = os.time()                     -- the little box never shows a fight that ended before this
 local pets, manual = {}, {}                -- pet name in small letters -> owner; manual = the ones you set
 local whole = {}                           -- the log sometimes drops the space in a pet's name: "bigfluffy" -> "Big Fluffy"
@@ -88,7 +89,7 @@ local ask = {}                             -- single names nobody has identified
 local OPT = string.format('%s/lazdps_%s.txt', tostring(mq.configDir), ME)
 local function saveOptions()
     local fh = io.open(OPT, 'w'); if not fh then return end
-    fh:write('chan=', O.chan, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\ntheme=', O.theme, '\nsolid=', O.solid, '\nback=', O.back, '\npanel=', tostring(O.panel), '\nicon=', tostring(O.icon), '\n')
+    fh:write('chan=', O.chan, '\nwho=', O.who, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\ntheme=', O.theme, '\nsolid=', O.solid, '\nback=', O.back, '\npanel=', tostring(O.panel), '\nicon=', tostring(O.icon), '\n')
     if O.log then fh:write('log=', O.log, '\n') end
     for p, o in pairs(manual) do fh:write('pet=', p, '>', o, '\n') end
     for p, o in pairs(pets) do if not listed[p] and not manual[p] then fh:write('own=', p, '>', o, '\n') end end
@@ -100,7 +101,8 @@ do
     if fh then
         for l in fh:lines() do
             local k, v = l:match('^(%a+)=([^\r\n]+)')
-            if k == 'chan' or k == 'log' or k == 'second' or k == 'theme' then O[k] = v
+            if k == 'who' then O.who = v:match('^%a+$') or ''
+            elseif k == 'chan' or k == 'log' or k == 'second' or k == 'theme' then O[k] = v
             elseif k == 'only' or k == 'small' or k == 'nameds' or k == 'auto' or k == 'panel' or k == 'icon' then O[k] = v == 'true'
             elseif k == 'back' then O.back = LOAD_MB[tonumber(v)] and tonumber(v) or 6
             elseif k == 'solid' then O.solid = math.max(.3, math.min(1, tonumber(v) or O.solid))
@@ -859,7 +861,7 @@ end
 function R.refilter()
     local q, k = R.log, R.ask
     if not q then return end
-    q.show, q.at = {}, 0
+    q.show, q.at, q.sel = {}, 0, {}
     q.f1, q.f2 = words(k.filter)
     if not q.wide then q.a, q.a2 = words(k.text); q.b, q.b2 = words(k.text2); q.kind, q.join, q.chat = k.kind, k.join, k.chat end
 end
@@ -895,7 +897,7 @@ function R.openFight(f, S)
 end
 function R.openNone()                       -- no fight yet: the window can still search
     R.ask.scope = 'Last 24 hours'
-    R.log = { wide = true, S = R, name = 'the log', scope = '', all = {}, show = {}, at = 0, pos = 0, from = 0, size = 0, busy = false, f1 = '' }
+    R.log = { wide = true, S = R, name = 'the log', scope = '', all = {}, show = {}, at = 0, pos = 0, from = 0, size = 0, busy = false, f1 = '', sel = {} }
 end
 function R.searchLog(S)                     -- everything outside one fight
     local k = R.ask
@@ -934,7 +936,7 @@ local function piece(q, data, last)         -- a search: jump from word to word
             if #q.all >= R.MOST then        -- too many: let go of the older half
                 local keep, half = {}, math.floor(R.MOST / 2)
                 for i = half + 1, #q.all do keep[i - half] = q.all[i] end
-                q.all, q.show, q.at, q.full = keep, {}, 0, true
+                q.all, q.show, q.at, q.full, q.sel = keep, {}, 0, true, {}
             end
             q.all[#q.all + 1] = l
         end
@@ -987,6 +989,13 @@ function R.logSome(budget)                  -- true while there is more to do
         end
     end
     return q.busy or q.at < #q.all
+end
+function R.picked()                         -- the lines clicked in the Log window, in order
+    local n, list = {}, {}
+    for i in pairs(R.log and R.log.sel or {}) do n[#n + 1] = i end
+    table.sort(n)
+    for k, i in ipairs(n) do list[k] = R.log.sel[i] end
+    return list
 end
 function R.saveFight(name)
     local q = R.log
@@ -1364,7 +1373,7 @@ end
 
 -- ------------------------------------------------------------ posting
 local CHAN = { group = '/g', raid = '/rs', guild = '/gu', say = '/say' }
-local CHANS = { 'group', 'raid', 'guild', 'say' }
+local CHANS = { 'group', 'raid', 'guild', 'say', 'tell' }
 local out, nextOut = {}, 0
 local function queue(head, parts)
     local line = head
@@ -1373,10 +1382,21 @@ local function queue(head, parts)
         if #line + #join + #p > POST_MAX then out[#out + 1] = line; line = p else line = line .. join .. p end
     end
     out[#out + 1] = line
-    out.cmd = CHAN[O.chan] or '/g'
+    out.cmd = out.to and '/tell ' .. out.to or O.chan == 'tell' and '/tell ' .. O.who or CHAN[O.chan] or '/g'
 end
-local function post(name)
-    if out[1] then return end
+function U.where() return O.chan == 'tell' and (O.who ~= '' and O.who or 'one person') or O.chan end     -- "group", or whose tells
+function U.canPost(to)                      -- to = one person, just this once
+    out.to = to
+    if not to and O.chan == 'tell' and O.who == '' then say('Who to? Put a name under Post to in Options, or type /ldps post Bob'); return false end
+    return true
+end
+function U.postLines(list)                  -- lines out of the log, as they are
+    if out[1] or not U.canPost() then return end
+    for _, l in ipairs(list) do out[#out + 1] = l:sub(28):gsub('^%s+', ''):sub(1, POST_MAX); end
+    out.cmd = O.chan == 'tell' and '/tell ' .. O.who or CHAN[O.chan] or '/g'
+end
+local function post(name, to)
+    if out[1] or not U.canPost(to) then return end
     if dirty then build() end
     if V.mode == 'deaths' then
         local list = V.deaths or {}
@@ -1639,6 +1659,11 @@ function CTL.check(text, key, after)
     if v ~= O[key] then O[key] = v; want.save = true; if after then after() end end
 end
 function CTL.chan(w) CTL.pick('chan', w, O.chan, CHANS, tostring, function(x) O.chan = x; want.save = true end) end
+function CTL.who(w)                         -- whose tells
+    ImGui.SetNextItemWidth(w)
+    local text = ImGui.InputText('##who', O.who)
+    if type(text) == 'string' and text ~= O.who and not text:find('[^%a]') then O.who = cap(text:lower()); want.save = true end
+end
 function CTL.top(w) CTL.pick('top', w, O.top, TOPS, topName, function(x) O.top = x; want.save = true end) end
 function CTL.keep(w) CTL.pick('keep', w, O.keep, KEEPS, keepName, setKeep) end
 function CTL.theme(w)
@@ -1661,6 +1686,7 @@ local function drawOptions()                -- the plain look: all of it in the 
     ImGui.SameLine(); CTL.check('Update by itself', 'auto')
     ImGui.SameLine(); ImGui.TextUnformatted('Theme'); ImGui.SameLine(); CTL.theme(110)
     ImGui.TextUnformatted('Post to'); ImGui.SameLine(); CTL.chan(75)
+    if O.chan == 'tell' then ImGui.SameLine(); CTL.who(90) end
     ImGui.SameLine(); ImGui.TextUnformatted('Show'); ImGui.SameLine(); CTL.top(75)
     ImGui.TextUnformatted('Second log'); ImGui.SameLine(); CTL.second(120)
     ImGui.SameLine(); ImGui.TextUnformatted('Load the last'); ImGui.SameLine(); CTL.back(100)
@@ -1675,6 +1701,7 @@ function CTL.window(t)                      -- the other looks: a little window 
     TH.head(t, 'Showing'); row('Names', CTL.top); CTL.only()
     TH.head(t, 'Small box'); row('Keep a fight', CTL.keep); CTL.check('Panel behind it', 'panel')
     TH.head(t, 'Chat'); row('Post to', CTL.chan)
+    if O.chan == 'tell' then row('Who', CTL.who) end
     TH.head(t, 'Look'); row('Theme', CTL.theme)
     row('Solid', function(w)
         ImGui.SetNextItemWidth(w)
@@ -1966,7 +1993,7 @@ local function drawFull()
     local M, deaths = MODE[V.mode], V.mode == 'deaths'
     if deaths then ImGui.TextUnformatted(string.format('%d death%s    %s', #(V.deaths or {}), #(V.deaths or {}) == 1 and '' or 's', clock(V.secs)))
     else ImGui.TextUnformatted(string.format('%s %s    %s %s    %s', short(V.dps), M.per, short(V.total), M.word, clock(V.secs))) end
-    if ImGui.Button('Post to ' .. O.chan) then want.post = true end
+    if ImGui.Button('Post to ' .. U.where() .. '###post') then want.post = true end
     ImGui.SameLine(); if ImGui.Button(TH.copyName('Copy') .. '###copyfight') then want.copy, TH.copiedBy = true, 'Copy' end
     ImGui.SameLine(); if ImGui.Button('Small') then want.small = true end
     ImGui.SameLine(); if ImGui.Button('Icon') then want.view = 'icon' end
@@ -2206,8 +2233,14 @@ function TH.fightLog(t)                     -- the log of one fight, or a search
         ImGui.SameLine()
         if ImGui.Button('From ' .. q.S.who .. '###whose') then want.flog = q.S == R and two or R end   -- the other of the two logs
     end
-    if ImGui.Button(TH.copyName('Copy lines') .. '###copylines') then want.fcopy, TH.copiedBy = true, 'Copy lines' end
+    local some = 0
+    for _ in pairs(q.sel) do some = some + 1 end
+    if ImGui.Button((TH.copyName('Copy lines') == 'Copied!' and 'Copied!' or some > 0 and 'Copy ' .. some or 'Copy lines') .. '###copylines') then want.fcopy, TH.copiedBy = true, 'Copy lines' end
     ImGui.SameLine(); if ImGui.Button('Save to a file') then want.fsave = name end
+    if some > 0 then
+        ImGui.SameLine(); if ImGui.Button(string.format('Post %d to %s###postlines', some, U.where())) then want.lines = true end
+        ImGui.SameLine(); if ImGui.Button('Unpick') then q.sel = {} end
+    end
     ImGui.SameLine(); if ImGui.Button('Close') then TH.logging = false end
     local busy = q.busy or q.at < #q.all
     ImGui.SameLine(); ImGui.TextUnformatted(q.busy and q.wide and string.format('Searching... %d%%   %d lines', 100 * (q.pos - q.from) / math.max(1, q.size - q.from), #q.all) or busy and 'Reading...'
@@ -2225,10 +2258,13 @@ function TH.fightLog(t)                     -- the log of one fight, or a search
     for i = first + 1, first + count do
         local l = q.show[i]
         local s = q.wide and l:sub(6, 20) .. '  ' .. l:sub(28) or l:sub(13, 20) .. '  ' .. l:sub(28)
-        if l:find(' slain ', 28, true) then ImGui.TextColored(1, .42, .38, 1, s)
-        elseif R.missed(l) then ImGui.TextColored(1, .72, .35, 1, s)
-        elseif l:find(' to cast ', 28, true) then ImGui.TextColored(.62, .78, 1, 1, s)
-        else ImGui.TextUnformatted(s) end
+        local c = l:find(' slain ', 28, true) and { 1, .42, .38 } or R.missed(l) and { 1, .72, .35 } or l:find(' to cast ', 28, true) and { .62, .78, 1 }
+        if c then ImGui.PushStyleColor(ImGuiCol.Text, c[1], c[2], c[3], 1); opens(true, popColor) end
+        ImGui.Selectable(s .. '##line' .. i, q.sel[i] ~= nil)
+        if c then shut() end
+        if clicked() then                   -- pick it, or let it go; five at most, to keep chat readable
+            if q.sel[i] then q.sel[i] = nil elseif some < 5 then q.sel[i] = l; some = some + 1 end
+        end
     end
     if first + count < n then ImGui.Dummy(1, (n - first - count) * step - gap) end
     shut()
@@ -2423,7 +2459,8 @@ mq.bind('/ldps', function(a, b, c, ...)
     elseif a == 'deaths' or a == 'death' then setMode('deaths')
     elseif a == 'post' then
         b = tostring(b or ''):lower()
-        if CHAN[b] then O.chan = b end
+        if CHAN[b] then O.chan = b
+        elseif b:match('^%a+$') then want.to = cap(b) end      -- a name: a tell, this once
         want.post = true
     elseif a == 'copy' then want.copy = true
     elseif a == 'log' and not b then want.flog = true; want.view = 'big'
@@ -2450,7 +2487,7 @@ mq.bind('/ldps', function(a, b, c, ...)
         else say('Themes: %s', table.concat(TH.ORDER, ', ')) end
     elseif a == 'update' then want.update = true
     elseif a == 'stop' then running = false
-    else say('/ldps, damage, healing, tanking, deaths, post [group|raid|guild|say], copy, find <mob>, log, small, big, icon, pet <pet> <owner>, top <number or all>, keep <seconds or next>, second <name or off>, scale <0.7 to 3>, gap <seconds>, load <MB>, log <file>, theme <name>, update, stop') end
+    else say('/ldps, damage, healing, tanking, deaths, post [group|raid|guild|say|a name], copy, find <mob>, log, small, big, icon, pet <pet> <owner>, top <number or all>, keep <seconds or next>, second <name or off>, scale <0.7 to 3>, gap <seconds>, load <MB>, log <file>, theme <name>, update, stop') end
 end)
 
 look()
@@ -2497,10 +2534,13 @@ while running do
         want.flog = nil
     end
     if want.fcopy and R.log then
-        want.clip = R.log.show[1] and table.concat(R.log.show, '\r\n') or nil
+        local list = R.picked()
+        list = list[1] and list or R.log.show
+        want.clip = list[1] and table.concat(list, '\r\n') or nil
         if not want.clip then say(R.log.busy and 'Still reading the log. Try again in a moment.' or 'No lines to copy.') end
         want.fcopy = nil
     end
+    if want.lines then U.postLines(R.picked()); want.lines = nil end
     if want.fsave and R.log then R.saveFight(want.fsave); want.fsave = nil end
     if not R.goal and (R.logSome(BUDGET * 2.5) or R.searchSome(BUDGET * 2.5)) then more = true end
     if F and not more and os.time() - F.any > O.gap then closeFight() end
@@ -2590,7 +2630,7 @@ while running do
         TH.copied = want.copied == 'yes' and mq.gettime() + 2500 or nil
         want.copied = nil
     end
-    if want.post then build(true); dirty = false; post(want.who); want.post, want.who, dirty = nil, nil, true end
+    if want.post then build(true); dirty = false; post(want.who, want.to); want.post, want.who, want.to, dirty = nil, nil, nil, true end
     if out[1] and t >= nextOut then nextOut = t + 700; mq.cmd(out.cmd .. ' ' .. table.remove(out, 1)) end
     mq.doevents()
     mq.delay(more and 1 or 150); free()
