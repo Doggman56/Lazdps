@@ -33,6 +33,7 @@
             /ldps big             the Big window
             /ldps scale 1.5       size of the small box, 0.7 to 3 (the - and + on it do the same)
             /ldps keep 30         seconds the small box keeps a fight after the mob dies (or: keep next, until the next fight)
+            /ldps groups          add up each raid group and compare them; again to go back to people
             /ldps top 5           how many names to show and post, 1 to 72 (or: top all)
             /ldps pet Fluffy Bob  say whose pet a named pet is (remembered). Two names is fine: /ldps pet Big Fluffy Bob
             /ldps gap 10          seconds without fighting that end a fight (default 10)
@@ -47,8 +48,8 @@
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.16'
-local WHATS_NEW = 'Post to one person: /ldps post Bob. Click lines in the Log window to post or copy just those.'   -- one line; people see it before they update
+local VERSION = '3.17'
+local WHATS_NEW = 'By group: every raid group added up, side by side. Click one to see who is in it.'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/init.lua'   -- where updates come from
 
 local LOAD_MB   = { [1] = 75, [3] = 200, [6] = 300, [12] = 300, [0] = 300 }   -- hours to load at the start (0 = today) and the most MB for each
@@ -71,7 +72,7 @@ end
 local ME = tostring(try(function() return mq.TLO.Me.CleanName() end, 'Unknown'))
 local OWN = ME                             -- whose log the line being read is from ("You" in it means them)
 
-local O = { chan = 'group', only = false, small = false, icon = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, back = 6, panel = false, scale = 1, keep = 30, mode = 'damage', who = '' }   -- saved options
+local O = { chan = 'group', only = false, small = false, icon = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, back = 6, panel = false, scale = 1, keep = 30, mode = 'damage', who = '', groups = false, grp = {} }   -- saved options
 local began = os.time()                     -- the little box never shows a fight that ended before this
 local pets, manual = {}, {}                -- pet name in small letters -> owner; manual = the ones you set
 local whole = {}                           -- the log sometimes drops the space in a pet's name: "bigfluffy" -> "Big Fluffy"
@@ -89,7 +90,8 @@ local ask = {}                             -- single names nobody has identified
 local OPT = string.format('%s/lazdps_%s.txt', tostring(mq.configDir), ME)
 local function saveOptions()
     local fh = io.open(OPT, 'w'); if not fh then return end
-    fh:write('chan=', O.chan, '\nwho=', O.who, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\ntheme=', O.theme, '\nsolid=', O.solid, '\nback=', O.back, '\npanel=', tostring(O.panel), '\nicon=', tostring(O.icon), '\n')
+    fh:write('chan=', O.chan, '\nwho=', O.who, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\ntheme=', O.theme, '\nsolid=', O.solid, '\nback=', O.back, '\npanel=', tostring(O.panel), '\nicon=', tostring(O.icon), '\ngroups=', tostring(O.groups), '\n')
+    for n, l in pairs(O.grp) do fh:write('grp=', n, '>', l, '\n') end
     if O.log then fh:write('log=', O.log, '\n') end
     for p, o in pairs(manual) do fh:write('pet=', p, '>', o, '\n') end
     for p, o in pairs(pets) do if not listed[p] and not manual[p] then fh:write('own=', p, '>', o, '\n') end end
@@ -103,7 +105,7 @@ do
             local k, v = l:match('^(%a+)=([^\r\n]+)')
             if k == 'who' then O.who = v:match('^%a+$') or ''
             elseif k == 'chan' or k == 'log' or k == 'second' or k == 'theme' then O[k] = v
-            elseif k == 'only' or k == 'small' or k == 'nameds' or k == 'auto' or k == 'panel' or k == 'icon' then O[k] = v == 'true'
+            elseif k == 'only' or k == 'small' or k == 'nameds' or k == 'auto' or k == 'panel' or k == 'icon' or k == 'groups' then O[k] = v == 'true'
             elseif k == 'back' then O.back = LOAD_MB[tonumber(v)] and tonumber(v) or 6
             elseif k == 'solid' then O.solid = math.max(.3, math.min(1, tonumber(v) or O.solid))
             elseif k == 'gap' then O.gap = tonumber(v) or O.gap
@@ -116,6 +118,9 @@ do
             elseif k == 'own' then
                 local p, o = v:match('^(%a+)>(%u%l+)$')
                 if p and not pets[p] then pets[p], listed[p] = o, true end   -- checked in game again when seen
+            elseif k == 'grp' then
+                local n, l = v:match('^(%a+)>(%a+)$')
+                if n then O.grp[n] = l end
             elseif k == 'pet' then
                 local p, o = v:match('^(.-)>(.+)$')
                 if p then p = p:lower(); manual[p], pets[p] = o, o; twoWord(p, o) end
@@ -1361,6 +1366,27 @@ local function build(posting)
                 v.rows[#v.rows + 1] = r
             end
         end
+        if O.groups and O.mode ~= 'deaths' then
+            local map, by, list, order = f.grp or O.grp, {}, {}, {}
+            for _, r in ipairs(v.rows) do
+                local who = r.owner or r.name
+                local k = stat.moved and stat.moved[who] or map[who] or ''
+                local w = by[k]
+                if not w then
+                    w = { name = k == '' and 'No group' or k .. (k:sub(-1) == 's' and "'" or "'s") .. ' group', key = k, isGroup = true, known = true, dmg = 0, list = {}, active = 0 }
+                    by[k], list[#list + 1] = w, w
+                    if k ~= '' then order[#order + 1] = k end
+                end
+                w.dmg, w.list[#w.list + 1] = w.dmg + r.dmg, r
+            end
+            table.sort(order)               -- the same color for the same group, whoever is ahead
+            for i, k in ipairs(order) do by[k].color = ({ 'BRD', 'DRU', 'MNK', 'ENC', 'ROG', 'BER', 'WIZ', 'SHD', 'NEC', 'RNG', 'PAL', 'WAR' })[(i - 1) % 12 + 1] end
+            for _, w in ipairs(list) do
+                w.dps = w.dmg / v.secs
+                table.sort(w.list, function(a, b) if a.dmg ~= b.dmg then return a.dmg > b.dmg end return a.name < b.name end)
+            end
+            v.rows, v.byGroup, v.keys = list, true, order
+        end
         table.sort(v.rows, function(a, b) if a.dmg ~= b.dmg then return a.dmg > b.dmg end return a.name < b.name end)
         for _, r in ipairs(v.rows) do r.share = r.dmg / math.max(1, v.total) end
         v.best = v.rows[1] and v.rows[1].dmg or 1
@@ -1420,7 +1446,7 @@ local function post(name, to)
                     if z.dmg > 0 then parts[#parts + 1] = string.format('%s %s (%.0f%%)', z.name, short(z.dmg / V.secs), 100 * z.dmg / r.dmg) end
                 end
                 local m = MODE[V.mode]
-                local extra = V.mode == 'tanking' and r.swings > 0 and string.format(', avoided %.0f%%, worst 4 seconds %s', 100 * r.dodged / r.swings, short(r.burst)) or ''
+                local extra = V.mode == 'tanking' and (r.swings or 0) > 0 and string.format(', avoided %.0f%%, worst 4 seconds %s', 100 * r.dodged / r.swings, short(r.burst)) or ''
                 queue(string.format('%s%s on %s, %s: %s %s%s |', V.mode == 'damage' and '' or m.name .. ', ', name, V.title, clock(V.secs), short(r.dps), m.per, extra), parts)
             end
         end
@@ -1474,7 +1500,7 @@ local TOPS = { 5, 10, 15, 20, 0 }           -- 0 = everyone
 local function topName(n) return n == 0 and 'All' or 'Top ' .. n end
 -- the rows to show: the top so many, then this character with his real place if he is further down
 local function eachRow(most, f)
-    local n = O.top == 0 and #V.rows or math.min(O.top, #V.rows)
+    local n = (O.top == 0 or V.byGroup) and #V.rows or math.min(O.top, #V.rows)
     if most then n = math.min(n, most) end
     for i = 1, n do f(V.rows[i], i) end
     for i = n + 1, #V.rows do if V.rows[i].name == ME then f(V.rows[i], i); n = n + 1 end end
@@ -1715,7 +1741,7 @@ end
 
 local PLAIN = { .75, .75, .75 }             -- class not known
 local function classOf(r) return class[r.name] or guess[r.name] end
-local function colorOf(r) return COLOR[classOf(r) or r.owner and classOf({ name = r.owner }) or ''] or PLAIN end
+local function colorOf(r) return COLOR[r.color or r.isGroup and '-' or classOf(r) or r.owner and classOf({ name = r.owner }) or ''] or PLAIN end
 local function setMode(m) O.mode = m; dirty = true end
 local function label(r, i) return string.format('%d. %s%s', i, r.name, classOf(r) and ' ' .. classOf(r) or '') end
 
@@ -1733,7 +1759,45 @@ local function bar(r, w, h, n)
     shut()
 end
 
+function TH.group(r)                        -- one raid group, opened: who is in it
+    local t = TH.now()
+    if t then TH.head(t, r.name) else ImGui.Separator() end
+    local m, n = MODE[V.mode], #r.list
+    ImGui.TextUnformatted(string.format('%s %s, %d in it, %s %s each', short(r.dmg), m.word, n, short(r.dps / n), m.per))
+    ImGui.SameLine(); if ImGui.Button('Post group') then want.post, want.who = true, r.name end
+    ImGui.SameLine(); if ImGui.Button((TH.copyName('Copy group') == 'Copied!' and 'Copied!' or 'Copy') .. '###copygroup') then want.copy, TH.copiedBy = r.name, 'Copy group' end
+    if grid('##inside', 4, bor(ImGuiTableFlags.RowBg, ImGuiTableFlags.BordersInnerH)) then
+        ImGui.TableSetupColumn('Name', ImGuiTableColumnFlags.WidthStretch)
+        for _, h in ipairs({ m.per, 'Of group', m.col }) do ImGui.TableSetupColumn(h, ImGuiTableColumnFlags.WidthFixed, 60) end
+        ImGui.TableHeadersRow()
+        for i, x in ipairs(r.list) do
+            ImGui.TableNextRow(); ImGui.TableNextColumn()
+            local c = colorOf(x)
+            ImGui.PushStyleColor(ImGuiCol.Text, c[1], c[2], c[3], 1); opens(true, popColor)
+            ImGui.Selectable(label(x, i) .. '##in' .. x.name, TH.mover == x.name)
+            shut()
+            if clicked() then TH.mover = TH.mover ~= x.name and x.name or nil end
+            for _, text in ipairs({ short(x.dps), string.format('%.0f%%', 100 * x.dmg / math.max(1, r.dmg)), short(x.dmg) }) do ImGui.TableNextColumn(); ImGui.TextUnformatted(text) end
+        end
+        shut()
+    end
+    for _, x in ipairs(r.list) do
+        if x.name == TH.mover then          -- put somebody in another group, until lazdps restarts
+            local who, list = x.owner or x.name, { 'Choose' }
+            for _, k in ipairs(V.keys) do if k ~= r.key then list[#list + 1] = k end end
+            if r.key ~= who then list[#list + 1] = who end
+            if stat.moved and stat.moved[who] then list[#list + 1] = 'Back' end
+            ImGui.AlignTextToFramePadding(); ImGui.TextUnformatted('Move ' .. who .. ' to the group of'); ImGui.SameLine()
+            CTL.pick('mover', 120, 'Choose', list, function(k) return k == who and 'his own' or k == 'Back' and 'back where he was' or k end, function(k)
+                if k == 'Choose' then return end
+                stat.moved = stat.moved or {}
+                stat.moved[who], TH.mover, dirty = k ~= 'Back' and k or nil, nil, true
+            end)
+        end
+    end
+end
 local function drawAbilities(r)
+    if r.isGroup then TH.group(r); return end
     local t = TH.now()
     if t then TH.head(t, r.name) else ImGui.Separator() end
     local gold = t and t.dim or { 1, .85, .4 }
@@ -1751,7 +1815,7 @@ local function drawAbilities(r)
             add(names, ME)
             for n in pairs(group) do add(names, n) end
             for n in pairs(stat.raid or {}) do add(others, n) end
-            for _, x in ipairs(V.rows) do if x.known then add(others, x.name) end end
+            for _, x in ipairs(V.rows) do if x.known and not x.isGroup then add(others, x.name) end end
             table.sort(names); table.sort(others)
             for _, n in ipairs(others) do names[#names + 1] = n end
             for _, n in ipairs(names) do
@@ -1933,6 +1997,15 @@ local function drawThemed(t)                -- title row, tabs, fight, bars, and
         if ImGui.Button(MODE[m].name) then setMode(m) end
         shut(); shut()
     end
+    do                                      -- people, or raid groups
+        ImGui.SameLine(0, 12)
+        local c = O.groups and t.hi or t.dim
+        ImGui.PushStyleColor(ImGuiCol.Text, c[1], c[2], c[3], 1); opens(true, popColor)
+        c = O.groups and t.on or t.off
+        ImGui.PushStyleColor(ImGuiCol.Button, c[1], c[2], c[3], 1); opens(true, popColor)
+        if ImGui.Button('By group') then want.groups = true end
+        shut(); shut()
+    end
     if ImGui.Button('<') then want.step = -1 end
     ImGui.SameLine(0, 3); if ImGui.Button('>') then want.step = 1 end
     ImGui.SameLine(0, 3)
@@ -1981,6 +2054,7 @@ local function drawFull()
         if i > 1 then ImGui.SameLine() end
         if ImGui.Button(m == O.mode and '[' .. MODE[m].name .. ']' or MODE[m].name) then setMode(m) end
     end
+    ImGui.SameLine(); if ImGui.Button(O.groups and '[By group]' or 'By group') then want.groups = true end
     if ImGui.Button('<') then want.step = -1 end
     ImGui.SameLine(); if ImGui.Button('>') then want.step = 1 end
     ImGui.SameLine()
@@ -2375,10 +2449,16 @@ local function look()
     add(mq.TLO.Me, true)
     for i = 1, tonumber(try(function() return mq.TLO.Group.Members() end, 0)) or 0 do add(mq.TLO.Group.Member(i)) end
     stat.raid = {}
+    local num, lead, first = {}, {}, {}
     for i = 1, tonumber(try(function() return mq.TLO.Raid.Members() end, 0)) or 0 do
         local n = try(function() return mq.TLO.Raid.Member(i).Name() end)
         if n and n:match('^%u%l+$') then
             pc[n], npc[n], stat.raid[n] = true, nil, true
+            local k = tonumber(try(function() return mq.TLO.Raid.Member(i).Group() end, 0)) or 0
+            if k > 0 then
+                num[n], first[k] = k, first[k] or n
+                if try(function() return mq.TLO.Raid.Member(i).GroupLeader() end) == true then lead[k] = n end
+            end
             if not class[n] then learn(n, try(function() return mq.TLO.Raid.Member(i).Class.ShortName() end)) end
             local p = not g[n] and try(function() return mq.TLO.Spawn('pc =' .. n).Pet.CleanName() end)
             if p and p ~= 'NO PET' and p:find(' ', 1, true) and not p:find("[`']s ") then
@@ -2388,6 +2468,22 @@ local function look()
         end
     end
     group, charm = g, c
+    if next(num) then                       -- a new table every time somebody moves, so a fight keeps the groups it had
+        local new, same = {}, true
+        for n, k in pairs(num) do new[n] = lead[k] or first[k]; same = same and O.grp[n] == new[n] end
+        if not same then                    -- whoever is not here now stays in the group he was last in
+            local here = {}
+            for n, l in pairs(new) do here[n] = l end
+            for n, l in pairs(O.grp) do if not here[n] then new[n] = here[l] or l end end
+        end
+        if not same then O.grp, want.save, dirty = new, true, true end
+        stat.inRaid = true
+    else
+        stat.inRaid = false
+        local new                           -- no raid: at least your own group is known
+        for n in pairs(g) do if not O.grp[n] then new = new or setmetatable({}, nil); new[n] = O.grp[ME] or ME end end
+        if new then for n, l in pairs(O.grp) do new[n] = new[n] or l end; O.grp, dirty = new, true end
+    end
     local now = try(function() return mq.TLO.MacroQuest.GameState() end) == 'INGAME' and try(function() return mq.TLO.Me.CleanName() end)
     if now and now ~= ME then running = false end   -- somebody else logged in here
     for _, r in ipairs(V.rows) do
@@ -2463,6 +2559,7 @@ mq.bind('/ldps', function(a, b, c, ...)
         elseif b:match('^%a+$') then want.to = cap(b) end      -- a name: a tell, this once
         want.post = true
     elseif a == 'copy' then want.copy = true
+    elseif a == 'groups' or a == 'group' then want.groups = true
     elseif a == 'log' and not b then want.flog = true; want.view = 'big'
     elseif a == 'find' then
         TH.finding, want.view = true, 'big'
@@ -2487,7 +2584,7 @@ mq.bind('/ldps', function(a, b, c, ...)
         else say('Themes: %s', table.concat(TH.ORDER, ', ')) end
     elseif a == 'update' then want.update = true
     elseif a == 'stop' then running = false
-    else say('/ldps, damage, healing, tanking, deaths, post [group|raid|guild|say|a name], copy, find <mob>, log, small, big, icon, pet <pet> <owner>, top <number or all>, keep <seconds or next>, second <name or off>, scale <0.7 to 3>, gap <seconds>, load <MB>, log <file>, theme <name>, update, stop') end
+    else say('/ldps, damage, healing, tanking, deaths, post [group|raid|guild|say|a name], copy, groups, find <mob>, log, small, big, icon, pet <pet> <owner>, top <number or all>, keep <seconds or next>, second <name or off>, scale <0.7 to 3>, gap <seconds>, load <MB>, log <file>, theme <name>, update, stop') end
 end)
 
 look()
@@ -2618,6 +2715,8 @@ while running do
     if t >= nextLook then nextLook = t + 3000; look() end
     if hideAt and os.time() >= hideAt then dirty = true end
     if dirty and not O.icon and t >= nextBuild then nextBuild = t + 500; dirty = false; build() end
+    if want.groups then O.groups, open1, TH.mover, want.groups, want.save, dirty = not O.groups, nil, nil, nil, true, true end
+    if F and stat.inRaid and not R.goal and not more then F.grp = O.grp end      -- the groups as they are in this fight
     if want.copy then
         build(true)
         want.clip = U.copyText(want.copy ~= true and want.copy or nil)

@@ -19,6 +19,7 @@ It turns that character's log on by itself. Run it on one character only.
 - **Small box:** the current fight: mob, total damage, DPS, and a bar for each person. Put your mouse on it for the buttons, or to drag it.
 - **Icon:** press Icon in either window, or type `/ldps icon`. Click it to open again, right-click for the Big window, drag to move it. It has a green edge during a fight and a green dot when an update is out.
 - **Big window:** damage, healing, tanking and deaths. Click a name for their abilities, or a death to see what killed them.
+- **By group:** adds up each raid group and compares them. Click one to see who is in it. It reads the groups from your raid window and remembers them for older fights.
 - **Older fights:** open the list at the top, or step with < and >. Nameds are gold.
 - **Find:** type part of a mob's name and it lists every fight with it in your whole log. Click one to open it, along with every log line of that fight.
 - **Log:** every log line of the fight you are looking at, or a search of the last 8 hours, 24 hours, 7, 14 or 30 days, or the whole log. Two search words with And / Or / Excluding, then a filter that includes or excludes from the results. You can also show just missed casts, casting or deaths. Copy the lines or save them to a file, or click up to five to post just those in chat. Chat is left out unless you tick Chat.
@@ -36,6 +37,7 @@ It turns that character's log on by itself. Run it on one character only.
 | `/ldps copy` | copy the fight, then paste it into Discord or anywhere with Ctrl+V (or press Copy) |
 | `/ldps find Vasella` | every fight with that mob in the log |
 | `/ldps log` | the log lines of this fight, or search the whole log |
+| `/ldps groups` | compare raid groups instead of people |
 | `/ldps keep 30` | seconds a fight stays in the small box after the mob dies |
 | `/ldps top 10` | how many names to show |
 | `/ldps second Bob` | add Bob's log (`off` for one log) |
