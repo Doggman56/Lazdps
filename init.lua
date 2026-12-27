@@ -43,15 +43,15 @@
             /ldps second Bob      use this character's log too, for what this one misses (dead, ported, too far away).
                                   They have to be on this PC and on E3. "off" goes back to one. A full file name works too.
             /ldps log <file>      use this log file instead of finding it
-            /ldps theme gold      gold, glass, ember, stone or plain (also in Options)
+            /ldps theme warrior   any class, my class, gold, glass, ember, stone or plain (also in Options)
             /ldps update          look for a new version now, or install the one it found
             /ldps stop
   Names   : optional file lazdps_names.txt in the MacroQuest config folder. One per line: Pet=Owner, or just a player.
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.20'
-local WHATS_NEW = 'Updating works on PCs that cannot check for revoked certificates.'   -- one line; people see it before they update
+local VERSION = '3.22'
+local WHATS_NEW = 'The Plain theme has the same layout as the others now. 3.21 added a theme for every class.'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/init.lua'   -- where updates come from
 
 local LOAD_MB   = { [1] = 75, [3] = 200, [6] = 300, [12] = 300, [0] = 300 }   -- hours to load at the start (0 = today) and the most MB for each
@@ -74,7 +74,7 @@ end
 local ME = tostring(try(function() return mq.TLO.Me.CleanName() end, 'Unknown'))
 local OWN = ME                             -- whose log the line being read is from ("You" in it means them)
 
-local O = { chan = 'group', only = false, small = false, icon = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, back = 6, panel = false, scale = 1, keep = 30, mode = 'damage', who = '', groups = false, grp = {}, moved = {} }   -- saved options
+local O = { chan = 'group', only = false, small = false, icon = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, back = 6, panel = false, scale = 1, keep = 30, mode = 'damage', who = '', groups = false, sword = false, grp = {}, moved = {} }   -- saved options
 local began = os.time()                     -- the little box never shows a fight that ended before this
 local pets, manual = {}, {}                -- pet name in small letters -> owner; manual = the ones you set
 local whole = {}                           -- the log sometimes drops the space in a pet's name: "bigfluffy" -> "Big Fluffy"
@@ -92,7 +92,7 @@ local ask = {}                             -- single names nobody has identified
 local OPT = string.format('%s/lazdps_%s.txt', tostring(mq.configDir), ME)
 local function saveOptions()
     local fh = io.open(OPT, 'w'); if not fh then return end
-    fh:write('chan=', O.chan, '\nwho=', O.who, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\ntheme=', O.theme, '\nsolid=', O.solid, '\nback=', O.back, '\npanel=', tostring(O.panel), '\nicon=', tostring(O.icon), '\ngroups=', tostring(O.groups), '\n')
+    fh:write('chan=', O.chan, '\nwho=', O.who, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\ntheme=', O.theme, '\nsolid=', O.solid, '\nback=', O.back, '\npanel=', tostring(O.panel), '\nicon=', tostring(O.icon), '\ngroups=', tostring(O.groups), '\nsword=', tostring(O.sword), '\n')
     for n, l in pairs(O.moved) do fh:write('put=', n, '>', l, '\n') end
     for n, l in pairs(O.grp) do fh:write('grp=', n, '>', l, '\n') end
     if O.log then fh:write('log=', O.log, '\n') end
@@ -108,7 +108,7 @@ do
             local k, v = l:match('^(%a+)=([^\r\n]+)')
             if k == 'who' then O.who = v:match('^%a+$') or ''
             elseif k == 'chan' or k == 'log' or k == 'second' or k == 'theme' then O[k] = v
-            elseif k == 'only' or k == 'small' or k == 'nameds' or k == 'auto' or k == 'panel' or k == 'icon' or k == 'groups' then O[k] = v == 'true'
+            elseif k == 'only' or k == 'small' or k == 'nameds' or k == 'auto' or k == 'panel' or k == 'icon' or k == 'groups' or k == 'sword' then O[k] = v == 'true'
             elseif k == 'back' then O.back = LOAD_MB[tonumber(v)] and tonumber(v) or 6
             elseif k == 'solid' then O.solid = math.max(.3, math.min(1, tonumber(v) or O.solid))
             elseif k == 'gap' then O.gap = tonumber(v) or O.gap
@@ -1679,17 +1679,18 @@ local function eachRow(most, f)
     return #V.rows - n
 end
 local COLOR = {                             -- red, green, blue, each 0 to 1
-    WAR = { .80, .62, .43 }, CLR = { .95, .95, .95 }, PAL = { .97, .60, .77 }, RNG = { .62, .82, .40 },
-    SHD = { .80, .32, .48 }, DRU = { 1.0, .56, .10 }, MNK = { .15, .95, .60 }, BRD = { .30, .88, .95 },
-    ROG = { 1.0, .93, .35 }, SHM = { .35, .58, 1.0 }, NEC = { .64, .54, .92 }, WIZ = { .62, .80, 1.0 },
-    MAG = { 1.0, .42, .35 }, ENC = { .92, .50, 1.0 }, BST = { .75, .72, .35 }, BER = { .95, .22, .18 },
+    WAR = { 0.80, 0.62, 0.43 }, CLR = { 0.95, 0.95, 0.95 }, PAL = { 0.97, 0.60, 0.77 }, RNG = { 0.62, 0.82, 0.40 },
+    SHD = { 0.97, 0.14, 0.17 }, DRU = { 1.00, 0.56, 0.10 }, MNK = { 0.15, 0.95, 0.60 }, BRD = { 1.00, 0.66, 0.60 },
+    ROG = { 1.00, 0.93, 0.35 }, SHM = { 0.35, 0.58, 1.00 }, NEC = { 0.57, 0.51, 0.79 }, WIZ = { 0.69, 0.83, 1.00 },
+    MAG = { 0.30, 0.88, 0.95 }, ENC = { 0.91, 0.43, 0.98 }, BST = { 0.72, 0.67, 0.19 }, BER = { 0.87, 0.35, 0.52 },
 }
 local bor = (bit32 or require('bit')).bor
 
 -- Looks. Colors are web colors. To add one, copy a block, change it, and put its name in ORDER.
 --   bg = background, or four of them (top left, top right, bottom right, bottom left) for a fade
 --   edge = border, round = its corners, bars = corners of the bars, double = second border, grain = stone pattern, fade = bars fade in
-local TH = { ORDER = { 'gold', 'glass', 'ember', 'stone', 'plain' } }
+local TH = { ORDER = { 'class', 'gold', 'glass', 'ember', 'stone', 'plain',        -- class = the one for whoever runs this
+    'war', 'clr', 'pal', 'rng', 'shd', 'dru', 'mnk', 'brd', 'rog', 'shm', 'nec', 'wiz', 'mag', 'enc', 'bst', 'ber' } }
 TH.gold = { name = 'Gold trim', bg = '16191e', edge = 'c9a24a', round = 6, bars = 3, double = true,
     text = 'e8e4da', hi = 'f0c070', dim = 'a8a296', line = '554730', on = '2a2e38', off = '0d1013', trim = '8a6d30', track = '0a0c0f', bad = 'ff7060' }
 TH.glass = { name = 'Night glass', bg = { '1c2a45', '18243c', '0a1019', '0e1626' }, edge = '47638f', round = 11, bars = 8, fade = true,
@@ -1698,6 +1699,41 @@ TH.ember = { name = 'Ember', bg = { '1c0f0d', '5a2212', '1a0e0d', '3c140d' }, ed
     text = 'ffe9dc', hi = 'ffb064', dim = 'dba48c', line = '61271a', on = '8f3618', off = '2a1310', trim = 'a5482a', track = '120706', bad = 'ff9a80' }
 TH.stone = { name = 'Carved stone', bg = { '45433d', '45433d', '2a2926', '2a2926' }, edge = 'b8923f', round = 3, bars = 1, grain = true, thick = 2,
     text = 'f0e6cf', hi = 'f2cd72', dim = 'c9bda0', line = '6d5f40', on = '6d5422', off = '24221e', trim = '8a6d30', track = '1a1815', bad = 'ff8068' }
+TH.plain = { name = 'Plain', bg = '1b1c1f', edge = '5a5d64', round = 4, bars = 3,
+    text = 'e8e8e8', hi = 'ffffff', dim = '9fa2a8', line = '3a3c42', on = '3f4550', off = '111215', trim = '50545c', track = '0b0c0e', bad = 'ff7060' }
+-- One for every class. art = its emblem, from TH.EMB below
+TH.war = { name = 'Warrior', art = 'war', bg = {'3a3f47', '2b2f36', '1a1517', '2a1a1a'}, edge = 'b0483c', round = 4, bars = 2, thick = 2,
+    text = 'f0ece6', hi = 'ff8a6a', dim = 'b8b2ac', line = '5a3a36', on = '7a2a22', off = '17181c', trim = '8a4a40', track = '0d0c0e', bad = 'ff7a68' }
+TH.clr = { name = 'Cleric', art = 'clr', bg = {'4a4638', '3a3a42', '22242e', '2e2c2c'}, edge = 'e8d48a', round = 10, bars = 6, double = true,
+    text = 'fbf6e8', hi = 'ffe9a0', dim = 'cfc8b0', line = '7a6f4a', on = '6a5e34', off = '24242a', trim = 'a8965a', track = '121218', bad = 'ff7a68' }
+TH.pal = { name = 'Paladin', art = 'pal', bg = {'3a4a6a', '2c3c60', '161e34', '243050'}, edge = 'd4dae8', round = 7, bars = 4, double = true,
+    text = 'f4f6ff', hi = 'ffe08a', dim = 'b4bed4', line = '5a6888', on = '3c5690', off = '141c30', trim = '98a4c0', track = '0a0f1c', bad = 'ff7a68' }
+TH.rng = { name = 'Ranger', art = 'rng', bg = {'33301c', '263420', '12160e', '241f14'}, edge = 'a08a4a', round = 5, bars = 3, grain = true,
+    text = 'f0ecd8', hi = 'd6c878', dim = 'b0aa88', line = '544c2a', on = '4a5228', off = '17180e', trim = '7c6c3a', track = '0b0c07', bad = 'ff7a68' }
+TH.shd = { name = 'Shadow Knight', art = 'shd', bg = {'1c0c0e', '320c10', '0d0607', '1a0809'}, edge = 'a8202a', round = 5, bars = 2, fade = true, thick = 2,
+    text = 'f4e6e4', hi = 'ff5a52', dim = 'bb9e9c', line = '5c1a1e', on = '7c1419', off = '150a0b', trim = '8a282d', track = '090506', bad = 'ff7a68' }
+TH.dru = { name = 'Druid', art = 'dru', bg = {'1e2e1a', '2c3a1c', '121c12', '1c2414'}, edge = '7fa84a', round = 12, bars = 8, fade = true,
+    text = 'eef4e2', hi = 'c4e880', dim = 'a8b894', line = '425a2a', on = '3e5c24', off = '142010', trim = '5e7e38', track = '0a120a', bad = 'ff7a68' }
+TH.mnk = { name = 'Monk', art = 'mnk', bg = {'2c2219', '362a1c', '1a130e', '231a12'}, edge = 'c98a3c', round = 2, bars = 1, grain = true,
+    text = 'f6ead6', hi = '6fe0b0', dim = 'c4ac8c', line = '6a4c2a', on = '2c5a48', off = '1c1510', trim = '8e6430', track = '100c08', bad = 'ff7a68' }
+TH.brd = { name = 'Bard', art = 'brd', bg = {'16283a', '3a1c44', '1c1030', '102238'}, edge = 'd070c8', round = 12, bars = 8, fade = true,
+    text = 'f6eafa', hi = '6fe6f0', dim = 'b8a6cc', line = '5a3a72', on = '6a2f78', off = '1a1430', trim = '8a4c98', track = '0c0a18', bad = 'ff7a68' }
+TH.rog = { name = 'Rogue', art = 'rog', bg = {'14161a', '1a1f16', '0a0c0a', '101410'}, edge = '8fae2e', round = 3, bars = 2,
+    text = 'eaf0dc', hi = 'd8f04a', dim = '9ea88a', line = '3c4a1e', on = '3c4c14', off = '0e110c', trim = '62782a', track = '070907', bad = 'ff7a68' }
+TH.shm = { name = 'Shaman', art = 'shm', bg = {'1c2f3c', '24403e', '101a22', '18262e'}, edge = 'c8b48a', round = 7, bars = 4, grain = true, thick = 2,
+    text = 'f0eadc', hi = '7ac8ff', dim = 'b0b8b0', line = '54605a', on = '26567a', off = '13202a', trim = '8a7c5c', track = '0a1218', bad = 'ff7a68' }
+TH.nec = { name = 'Necromancer', art = 'nec', bg = {'10180f', '16241a', '070a08', '0e130e'}, edge = '4fae5c', round = 6, bars = 3, double = true,
+    text = 'e2f0e0', hi = '7dff8e', dim = '93ab92', line = '254a2a', on = '1d5a2c', off = '0a0f0a', trim = '357a40', track = '040604', bad = 'ff7a68' }
+TH.wiz = { name = 'Wizard', art = 'wiz', bg = {'182048', '2a2468', '0c0e28', '141a40'}, edge = '6f86ff', round = 9, bars = 6, fade = true,
+    text = 'eceeff', hi = '9fc2ff', dim = 'a4aad8', line = '3a4490', on = '3444a8', off = '10153a', trim = '505cc0', track = '080a1e', bad = 'ff7a68' }
+TH.mag = { name = 'Magician', art = 'mag', bg = {'3a160e', '4a2a10', '141a2c', '1a1220'}, edge = 'ff9a3c', round = 8, bars = 4, fade = true,
+    text = 'fff0e0', hi = 'ffc25a', dim = 'd0b0a0', line = '6a3c24', on = '8a4418', off = '1c1218', trim = 'b06a30', track = '0e080a', bad = 'ff7a68' }
+TH.enc = { name = 'Enchanter', art = 'enc', bg = {'341a48', '4a2058', '160c26', '281438'}, edge = 'e08af0', round = 12, bars = 8, double = true,
+    text = 'faecff', hi = 'ffb0f4', dim = 'c4a8d4', line = '6a3c80', on = '7a3490', off = '1e1030', trim = 'a05ab4', track = '0e0716', bad = 'ff7a68' }
+TH.bst = { name = 'Beastlord', art = 'bst', bg = {'4a2c1a', '3a2a24', '1a120e', '2c1a12'}, edge = 'd08a52', round = 8, bars = 5, thick = 2, fade = true,
+    text = 'fbeee0', hi = 'ffb878', dim = 'ccae98', line = '6a4632', on = '7a4826', off = '1e130d', trim = '96623c', track = '0e0806', bad = 'ff7a68' }
+TH.ber = { name = 'Berserker', art = 'ber', bg = {'3a1a0a', '2e160c', '120905', '241006'}, edge = 'ff7a1e', round = 2, bars = 1, grain = true, thick = 2,
+    text = 'ffeee0', hi = 'ffd24a', dim = 'd2ac94', line = '6a3a1a', on = '8a4014', off = '1a0d06', trim = 'b0622a', track = '0c0603', bad = 'ff7a68' }
 do
     local function rgb(h) return { tonumber(h:sub(1, 2), 16) / 255, tonumber(h:sub(3, 4), 16) / 255, tonumber(h:sub(5, 6), 16) / 255 } end
     for _, k in ipairs(TH.ORDER) do
@@ -1708,7 +1744,12 @@ do
             t.bg = type(b) == 'table' and { rgb(b[1]), rgb(b[2]), rgb(b[3]), rgb(b[4]) } or { rgb(b), rgb(b), rgb(b), rgb(b) }
         end
     end
-    function TH.now() if not TH.off then return TH[O.theme] or O.theme ~= 'plain' and TH.gold or nil end end   -- nil = the plain look
+    function TH.now()                       -- nil = the basic window, drawn with nothing but standard parts: the backup if a theme fails, or /ldps theme basic
+        if TH.off or O.theme == 'basic' then return nil end
+        local t = TH[O.theme == 'class' and (class[ME] or ''):lower() or O.theme]
+        return type(t) == 'table' and t.bg and t or TH.gold
+    end
+    function TH.label(k) return k == 'class' and 'My class' or TH[k] and TH[k].name or 'Basic' end
     local function u32(c, a) return IM_COL32(math.floor(c[1] * 255 + .5), math.floor(c[2] * 255 + .5), math.floor(c[3] * 255 + .5), math.floor((a or 1) * 255 + .5)) end
     TH.u32 = u32
     -- a box with round corners whose color runs between its four corners: a, b, c, d = top left, top right, bottom right, bottom left
@@ -1753,6 +1794,11 @@ do
                     list:AddLine(ImVec2(x1 + i + 2, y2), ImVec2(x1 + i + 2 + h * .45, y1), light)
                 end
                 list:PopClipRect()
+            end
+            if t.art and w > 300 and h > 200 then       -- the class emblem, faint, in the corner of the bigger windows
+                local f, b = {}, t.bg[3]
+                for i = 1, 3 do f[i] = b[i] + (t.hi[i] - b[i]) * .17 end
+                TH.emblem(list, t.art, x + w - 78, y + h - 92, 58, f, 1, b)
             end
             for i = 0, (t.thick or 1) - 1 do list:AddRect(ImVec2(x1 + i, y1 + i), ImVec2(x2 - i, y2 - i), u32(t.edge), t.round) end
             if t.double then list:AddRect(ImVec2(x, y), ImVec2(x + w, y + h), u32(t.edge), 0) end
@@ -1823,6 +1869,58 @@ do
         end
     end
 end
+-- emblems, in a square from -1 to 1:  l = line x1 y1 x2 y2 thickness, c = disc, t = triangle, q = four corners, r = ring x y radius thickness; a dash in front cuts out
+TH.EMB = {
+    war = 'l -.75 .8 .7 -.7 .16;t .62 -.86 .86 -.62 .9 -.9;l -.72 .36 -.36 .72 .13;l .75 .8 -.7 -.7 .16;t -.62 -.86 -.86 -.62 -.9 -.9;l .72 .36 .36 .72 .13',
+    clr = 'c 0 0 .34;l 0 -.95 0 -.48 .13;l 0 .95 0 .48 .13;l -.95 0 -.48 0 .13;l .95 0 .48 0 .13;l -.67 -.67 -.36 -.36 .1;l .67 .67 .36 .36 .1;l .67 -.67 .36 -.36 .1;l -.67 .67 -.36 .36 .1;-l 0 -.2 0 .22 .1;-l -.15 -.06 .15 -.06 .1',
+    pal = 'q -.7 -.82 .7 -.82 .7 .08 -.7 .08;q -.7 .08 .7 .08 .46 .56 -.46 .56;t -.46 .56 .46 .56 0 .96;l -.68 .08 .68 .08 .07;l -.44 .56 .44 .56 .07;-l 0 -.62 0 .62 .16;-l -.46 -.24 .46 -.24 .16',
+    rng = 'l -.3 -.92 .22 -.74 .11;l .22 -.74 .54 -.34 .11;l .54 -.34 .6 0 .12;l .6 0 .54 .34 .12;l .54 .34 .22 .74 .11;l .22 .74 -.3 .92 .11;c .22 -.74 .055;c .54 -.34 .057;c .6 0 .06;c .54 .34 .057;c .22 .74 .055;l -.3 -.92 -.42 0 .04;l -.42 0 -.3 .92 .04;l -.8 0 .76 0 .075;t .7 -.15 .7 .15 1 0;l -.78 0 -.95 -.16 .07;l -.78 0 -.95 .16 .07;l -.62 0 -.79 -.16 .07;l -.62 0 -.79 .16 .07',
+    shd = 'q 0.837 -0.837 0.837 -0.837 0.779 -0.533 0.533 -0.779;q 0.533 -0.779 0.779 -0.533 0.64 -0.443 0.443 -0.64;q 0.443 -0.64 0.64 -0.443 0.681 -0.336 0.336 -0.681;q 0.336 -0.681 0.681 -0.336 0.447 -0.242 0.242 -0.447;q 0.242 -0.447 0.447 -0.242 0.492 -0.131 0.131 -0.492;q 0.131 -0.492 0.492 -0.131 0.246 -0.033 0.033 -0.246;q 0.033 -0.246 0.246 -0.033 0.295 0.082 -0.082 -0.295;q -0.082 -0.295 0.295 0.082 0.049 0.18 -0.18 -0.049;q -0.18 -0.049 0.049 0.18 -0.131 0.361 -0.361 0.131;l 0.681 -0.681 0.632 -0.632 0.313;l 0.566 -0.566 0.517 -0.517 0.244;l 0.533 -0.533 0.484 -0.484 0.452;l 0.369 -0.369 0.32 -0.32 0.255;l 0.336 -0.336 0.287 -0.287 0.476;l 0.164 -0.164 0.115 -0.115 0.267;l 0.131 -0.131 0.082 -0.082 0.499;l -0.041 0.041 -0.09 0.09 0.29;-l 0.607 -0.607 -0.131 0.131 0.052;q -0.221 0.221 0.033 0.525 -0.066 0.623 -0.361 0.361;q 0.016 0.509 0.262 0.591 0.197 0.722 -0.082 0.607;t 0.246 0.574 0.205 0.73 0.607 0.41;q -0.221 0.221 -0.525 -0.033 -0.623 0.066 -0.361 0.361;q -0.509 -0.016 -0.591 -0.262 -0.722 -0.197 -0.607 0.082;t -0.574 -0.246 -0.73 -0.205 -0.41 -0.607;l -0.386 0.189 -0.189 0.386 0.186;l -0.197 0.197 -0.361 0.361 0.186;c 0.025 0.517 0.07;c -0.517 -0.025 0.07;l -0.328 0.328 -0.623 0.623 0.116;-l -0.451 0.369 -0.336 0.418 0.029;-l -0.525 0.443 -0.41 0.492 0.029;-l -0.599 0.517 -0.484 0.566 0.029;c -0.705 0.705 0.174;q -0.845 0.697 -0.697 0.845 -0.808 0.931 -0.931 0.808;-c -0.746 0.648 0.049;-c -0.648 0.746 0.049;-l -0.796 0.796 -0.869 0.869 0.023',
+    dru = 'l 0 -.9 0 .6 .06;q 0 -.95 .5 -.35 .42 .3 0 .62;q 0 -.95 -.5 -.35 -.42 .3 0 .62;l 0 .5 0 .97 .09;-l 0 -.6 0 .6 .05;-l 0 .3 .3 .02 .045;-l 0 .3 -.3 .02 .045;-l 0 0 .32 -.28 .045;-l 0 0 -.32 -.28 .045',
+    mnk = 'l -.46 -.5 -.46 .1 .27;l -.155 -.58 -.155 .1 .27;l .155 -.58 .155 .1 .27;l .46 -.5 .46 .1 .27;c -.46 -.5 .135;c -.155 -.58 .135;c .155 -.58 .135;c .46 -.5 .135;q -.6 .05 .6 .05 .46 .62 -.46 .62;q -.36 .6 .36 .6 .36 .95 -.36 .95;-l -.62 .06 .33 .06 .06;-l -.5 .4 .3 .4 .06;-c .3 .23 .2;c .24 .23 .14;-l -.4 .68 .4 .68 .06',
+    brd = 'c -.42 .62 .24;c .46 .44 .24;l -.23 .62 -.23 -.6 .1;l .65 .44 .65 -.8 .1;q -.28 -.62 .7 -.86 .7 -.54 -.28 -.3',
+    rog = 'l -.02 .02 .5 -.5 .2;t .42 -.62 .62 -.42 .92 -.92;l -.3 -.06 .06 .3 .11;l -.5 .5 -.12 .12 .13;c -.55 .55 .11;c .5 .42 .17;t .35 .34 .65 .34 .5 0;c .1 .78 .1;t .01 .73 .19 .73 .1 .52',
+    shm = 'c 0 .32 .42;c -.62 -.08 .19;c -.26 -.5 .21;c .26 -.5 .21;c .62 -.08 .19;q -.36 .5 .36 .5 .3 .78 -.3 .78',
+    nec = 'c 0 -.22 .62;q -.38 .2 .38 .2 .32 .8 -.32 .8;-c -.26 -.16 .19;-c .26 -.16 .19;-t 0 .1 -.1 .32 .1 .32;-l -.13 .52 -.13 .82 .05;-l .13 .52 .13 .82 .05',
+    wiz = 'r 0 0 .88 .07;l 0 -.82 .48 .66 .07;l .48 .66 -.78 -.25 .07;l -.78 -.25 .78 -.25 .07;l .78 -.25 -.48 .66 .07;l -.48 .66 0 -.82 .07;c 0 0 .13',
+    mag = 't 0 -.95 -.36 -.3 .36 -.3;c 0 -.24 .37;-t 0 -.5 -.17 -.12 .17 -.12;-c 0 -.12 .17;l -.8 .42 -.4 .28 .09;l -.4 .28 0 .42 .09;l 0 .42 .4 .28 .09;l .4 .28 .8 .42 .09;l -.8 .72 -.4 .58 .09;l -.4 .58 0 .72 .09;l 0 .72 .4 .58 .09;l .4 .58 .8 .72 .09',
+    enc = 'q -.95 0 0 -.58 .95 0 0 .58;-c 0 0 .36;c 0 0 .22;-c .06 -.07 .07;l 0 -.72 0 -.95 .07;l -.45 -.55 -.6 -.78 .07;l .45 -.55 .6 -.78 .07',
+    bst = 'q -.3 -.95 -.36 .02 -.88 .85 -.62 -.1;q .2 -.95 .16 .1 -.4 .95 -.1 -.02;q .7 -.95 .68 .02 .12 .85 .4 -.1',
+    ber = 'l 0 -.92 0 .95 .13;q -.05 -.55 -.62 -.86 -.62 .12 -.05 -.18;q .05 -.55 .62 -.86 .62 .12 .05 -.18;t -.62 -.86 -.9 -.37 -.62 .12;t .62 -.86 .9 -.37 .62 .12;t -.62 -.86 -.82 -.68 -.9 -.37;t -.62 .12 -.82 -.06 -.9 -.37;t .62 -.86 .82 -.68 .9 -.37;t .62 .12 .82 -.06 .9 -.37;l -.62 -.8 -.62 .06 .07;l .62 -.8 .62 .06 .07;l -.8 -.6 -.8 -.14 .06;l .8 -.6 .8 -.14 .06',
+}
+function TH.emblem(list, key, cx, cy, r, c, a, cut)
+    if type(TH.EMB[key]) == 'string' then   -- taken apart once, the first time it is drawn
+        local ops = {}
+        for op in TH.EMB[key]:gmatch('[^;]+') do
+            local neg, k, rest = op:match('^(%-?)(%a) (.+)$')
+            local v = { k = k, cut = neg == '-' }
+            for n in rest:gmatch('%S+') do v[#v + 1] = tonumber(n) end
+            ops[#ops + 1] = v
+        end
+        TH.EMB[key] = ops
+    end
+    local main, back = TH.u32(c, a), TH.u32(cut, 1)
+    for _, v in ipairs(TH.EMB[key]) do
+        local col, k = v.cut and back or main, v.k
+        local function p(i) return ImVec2(cx + v[i] * r, cy + v[i + 1] * r) end
+        if k == 'c' then list:AddCircleFilled(p(1), v[3] * r, col)
+        elseif k == 't' then list:AddTriangleFilled(p(1), p(3), p(5), col)
+        elseif k == 'q' then list:AddQuadFilled(p(1), p(3), p(5), p(7), col)
+        elseif k == 'l' then
+            local dx, dy = v[3] - v[1], v[4] - v[2]
+            local n = math.sqrt(dx * dx + dy * dy)
+            local ox, oy = -dy / n * v[5] / 2 * r, dx / n * v[5] / 2 * r
+            local x1, y1, x2, y2 = cx + v[1] * r, cy + v[2] * r, cx + v[3] * r, cy + v[4] * r
+            list:AddQuadFilled(ImVec2(x1 + ox, y1 + oy), ImVec2(x2 + ox, y2 + oy), ImVec2(x2 - ox, y2 - oy), ImVec2(x1 - ox, y1 - oy), col)
+        else
+            for i = 0, 27 do                -- a ring
+                local a1, a2, o, q = i / 28 * 2 * math.pi, (i + 1) / 28 * 2 * math.pi, v[3] + v[4] / 2, v[3] - v[4] / 2
+                local function at(g, d) return ImVec2(cx + (v[1] + math.cos(g) * d) * r, cy + (v[2] + math.sin(g) * d) * r) end
+                list:AddQuadFilled(at(a1, o), at(a2, o), at(a2, q), at(a1, q), col)
+            end
+        end
+    end
+end
 local function clicked() return ImGui.IsItemClicked() end
 
 -- Everything opened while drawing is noted here. If something fails halfway, it all gets closed again,
@@ -1865,7 +1963,7 @@ end
 function CTL.top(w) CTL.pick('top', w, O.top, TOPS, topName, function(x) O.top = x; want.save = true end) end
 function CTL.keep(w) CTL.pick('keep', w, O.keep, KEEPS, keepName, setKeep) end
 function CTL.theme(w)
-    CTL.pick('theme', w, O.theme, TH.ORDER, function(k) return TH[k] and TH[k].name or 'Plain' end, function(k) O.theme, TH.off = k, nil; want.save = true end)
+    CTL.pick('theme', w, O.theme, TH.ORDER, TH.label, function(k) O.theme, TH.off = k, nil; want.save = true end)
 end
 function CTL.second(w)
     local names = {}
@@ -1901,6 +1999,7 @@ function CTL.window(t)                      -- the other looks: a little window 
     TH.head(t, 'Chat'); row('Post to', CTL.chan)
     if O.chan == 'tell' then row('Who', CTL.who) end
     TH.head(t, 'Look'); row('Theme', CTL.theme)
+    if t.art then CTL.check('Keep the sword icon', 'sword') end
     row('Solid', function(w)
         ImGui.SetNextItemWidth(w)
         local v = ImGui.SliderFloat('##solid', O.solid * 100, 30, 100, '%.0f%%')
@@ -2391,7 +2490,10 @@ function TH.icon(t)
         list:AddRect(ImVec2(x, y), ImVec2(x + w, y + h), TH.u32({ .45, .47, .52 }), 5)
     end
     if over then list:AddRectFilled(ImVec2(x + 2, y + 2), ImVec2(x + w - 2, y + h - 2), TH.u32({ 1, 1, 1 }, .10), round) end
-    TH.art(list, x + (w - n) / 2, y + (h - n) / 2, n, t)
+    if t and t.art and not O.sword then
+        TH.emblem(list, t.art, x + w / 2 + 1, y + h / 2 + 1, n * .52, { 0, 0, 0 }, .8, { 0, 0, 0 })
+        TH.emblem(list, t.art, x + w / 2, y + h / 2, n * .52, t.hi, 1, t.bg[3])
+    else TH.art(list, x + (w - n) / 2, y + (h - n) / 2, n, t) end
     if F then
         for i = 0, 1 do list:AddRect(ImVec2(x + i, y + i), ImVec2(x + w - i, y + h - i), TH.u32({ .3, 1, .45 }, i == 0 and 1 or .55), t and t.double and i == 0 and 0 or round) end
     end
@@ -2910,8 +3012,10 @@ mq.bind('/ldps', function(a, b, c, ...)
     elseif a == 'load' and tonumber(b) then want.load = math.max(1, math.min(500, tonumber(b)))
     elseif a == 'log' and b then O.log = table.concat({ b, c, ... }, ' '); saveOptions(); want.load = 'start'
     elseif a == 'theme' then
-        local k = tostring(b or ''):lower()
-        if k == 'plain' or type(TH[k]) == 'table' and TH[k].name then O.theme, TH.off = k, nil; saveOptions(); say('Theme: %s.', TH[k] and TH[k].name or 'Plain')
+        local k, all = nil, table.concat({ tostring(b or ''), tostring(c or '') }, ' '):lower():gsub('%s+$', '')
+        for _, x in ipairs(TH.ORDER) do if all == x or all == TH.label(x):lower() then k = x end end
+        if all == 'basic' then k = all end      -- "war", "warrior" or "my class"
+        if k then O.theme, TH.off = k, nil; saveOptions(); say('Theme: %s.', TH.label(k))
         else say('Themes: %s', table.concat(TH.ORDER, ', ')) end
     elseif a == 'update' then want.update = true
     elseif a == 'stop' then running = false

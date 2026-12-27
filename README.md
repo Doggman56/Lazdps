@@ -21,6 +21,7 @@ It turns that character's log on by itself. Run it on one character only.
 - **Big window:** damage, healing, tanking and deaths. Click a name for their abilities, or a death to see what killed them.
 - **By group:** adds up each raid group and compares them. Click one to see who is in it. It reads the groups from your raid window and remembers them for older fights.
 - **Compare:** two raid groups, two people or two fights side by side, with the difference. Click a line to see those two ability by ability. For a fight from another day, use Two fights, keep one on the left, then open the other with Find.
+- **Themes:** Options, then Theme. There is one for every class, and My class picks yours. Class themes have their own icon; tick Keep the sword icon if you would rather not.
 - **Older fights:** open the list at the top, or step with < and >. Nameds are gold.
 - **Find:** type part of a mob's name and it lists every fight with it in your whole log. Click one to open it, along with every log line of that fight.
 - **Log:** every log line of the fight you are looking at, or a search of the last 8 hours, 24 hours, 7, 14 or 30 days, or the whole log. Two search words with And / Or / Excluding, then a filter that includes or excludes from the results. You can also show just missed casts, casting or deaths. Copy the lines or save them to a file, or click up to five to post just those in chat. Chat is left out unless you tick Chat.
