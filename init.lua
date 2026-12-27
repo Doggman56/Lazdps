@@ -24,7 +24,12 @@
   Commands: /ldps                 show / hide
             /ldps damage | healing | tanking | deaths     which one to show
             /ldps post [group|raid|guild|say]
+            /ldps copy            copy the fight, to paste into Discord or anywhere else (Ctrl+V)
+            /ldps log             every line of the log for the fight you are looking at, with filters, to copy or save
+            /ldps find Vasella    every fight with that mob in the whole log; click one to open it (part of a name is enough)
             /ldps small           small box on / off
+            /ldps icon            just an icon. Click it to open again, right-click for the Big window, drag to move it
+            /ldps big             the Big window
             /ldps scale 1.5       size of the small box, 0.7 to 3 (the - and + on it do the same)
             /ldps keep 30         seconds the small box keeps a fight after the mob dies (or: keep next, until the next fight)
             /ldps top 5           how many names to show and post, 1 to 72 (or: top all)
@@ -41,8 +46,8 @@
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.10'
-local WHATS_NEW = 'Pets with two names work: /ldps pet Big Fluffy Bob'   -- one line; people see it before they update
+local VERSION = '3.13'
+local WHATS_NEW = 'Log button: every log line of one fight, missed casts too. Find: search your log for a mob. Copy, and an icon.'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/init.lua'   -- where updates come from
 
 local LOAD_MB   = { [1] = 75, [3] = 200, [6] = 300, [12] = 300, [0] = 300 }   -- hours to load at the start (0 = today) and the most MB for each
@@ -65,7 +70,7 @@ end
 local ME = tostring(try(function() return mq.TLO.Me.CleanName() end, 'Unknown'))
 local OWN = ME                             -- whose log the line being read is from ("You" in it means them)
 
-local O = { chan = 'group', only = false, small = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, back = 6, panel = false, scale = 1, keep = 30, mode = 'damage' }   -- saved options
+local O = { chan = 'group', only = false, small = false, icon = false, gap = 10, top = 10, second = '', nameds = false, auto = false, theme = 'gold', solid = .94, back = 6, panel = false, scale = 1, keep = 30, mode = 'damage' }   -- saved options
 local began = os.time()                     -- the little box never shows a fight that ended before this
 local pets, manual = {}, {}                -- pet name in small letters -> owner; manual = the ones you set
 local whole = {}                           -- the log sometimes drops the space in a pet's name: "bigfluffy" -> "Big Fluffy"
@@ -83,7 +88,7 @@ local ask = {}                             -- single names nobody has identified
 local OPT = string.format('%s/lazdps_%s.txt', tostring(mq.configDir), ME)
 local function saveOptions()
     local fh = io.open(OPT, 'w'); if not fh then return end
-    fh:write('chan=', O.chan, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\ntheme=', O.theme, '\nsolid=', O.solid, '\nback=', O.back, '\npanel=', tostring(O.panel), '\n')
+    fh:write('chan=', O.chan, '\nonly=', tostring(O.only), '\nsmall=', tostring(O.small), '\ngap=', O.gap, '\ntop=', O.top, '\nscale=', O.scale, '\nkeep=', O.keep, '\nsecond=', O.second, '\nnameds=', tostring(O.nameds), '\nauto=', tostring(O.auto), '\ntheme=', O.theme, '\nsolid=', O.solid, '\nback=', O.back, '\npanel=', tostring(O.panel), '\nicon=', tostring(O.icon), '\n')
     if O.log then fh:write('log=', O.log, '\n') end
     for p, o in pairs(manual) do fh:write('pet=', p, '>', o, '\n') end
     for p, o in pairs(pets) do if not listed[p] and not manual[p] then fh:write('own=', p, '>', o, '\n') end end
@@ -96,7 +101,7 @@ do
         for l in fh:lines() do
             local k, v = l:match('^(%a+)=([^\r\n]+)')
             if k == 'chan' or k == 'log' or k == 'second' or k == 'theme' then O[k] = v
-            elseif k == 'only' or k == 'small' or k == 'nameds' or k == 'auto' or k == 'panel' then O[k] = v == 'true'
+            elseif k == 'only' or k == 'small' or k == 'nameds' or k == 'auto' or k == 'panel' or k == 'icon' then O[k] = v == 'true'
             elseif k == 'back' then O.back = LOAD_MB[tonumber(v)] and tonumber(v) or 6
             elseif k == 'solid' then O.solid = math.max(.3, math.min(1, tonumber(v) or O.solid))
             elseif k == 'gap' then O.gap = tonumber(v) or O.gap
@@ -118,7 +123,10 @@ do
     end
 end
 
-if tostring((...) or ''):lower() == 'small' then O.small = true end
+do
+    local how = tostring((...) or ''):lower()
+    if how == 'small' then O.small, O.icon = true, false elseif how == 'icon' then O.icon = true end
+end
 
 local function fromList(p, o)
     p = p:lower()
@@ -184,7 +192,7 @@ end
 local function fightAt(ts)
     if F and (ts - F.any > O.gap or ts < F.first - 5) then closeFight() end
     if not F then
-        F = { first = ts, last = ts, any = ts, mobs = {}, other = 0, tank = {}, heal = {}, t0 = ts, n = #fights > 0 and fights[#fights].n + 1 or 1 }
+        F = { first = ts, last = ts, any = ts, mobs = {}, act = {}, other = 0, tank = {}, heal = {}, t0 = ts, n = #fights > 0 and fights[#fights].n + 1 or 1 }
         fights[#fights + 1] = F
         if #fights > KEEP then table.remove(fights, 1) end
         local list = early
@@ -398,9 +406,11 @@ local function hit(ts, who, mob, n, what, crit, tag)
     local s = skill(a, pre .. what)
     s.dmg, s.hits, s.max = s.dmg + n, s.hits + 1, math.max(s.max, n)
     if crit then s.crits = s.crits + 1 end
-    local act = m.act[name]
-    if not act then act = {}; m.act[name] = act end
-    act[ts] = true
+    for _, z in ipairs({ m, f }) do         -- seconds in which he did something, on this mob and in the whole fight
+        local act = z.act[name]
+        if not act then act = { n = 0, on = {} }; z.act[name] = act end
+        if not act.on[ts] then act.on[ts] = true; act.n = act.n + 1 end
+    end
     dirty = true
 end
 
@@ -716,7 +726,13 @@ local function placeOf(path, when, from, to)   -- where in the log that time sta
     return from
 end
 local function openAt(S, mb)                -- S = one of the logs
-    S.size = sizeOf(S.path) or 0
+    S.size, S.stop = sizeOf(S.path) or 0, nil
+    if R.slice then                         -- an old fight out of the search: only that part, with ten minutes before it to learn who is who
+        S.pos = placeOf(S.path, R.slice.t0 - 600, 0, S.size)
+        S.stop = math.min(S.size, placeOf(S.path, R.slice.t1 + 120, S.pos, S.size) + 65536)
+        S.rest, S.skip, S.q, S.at, S.last = '', S.pos > 0, {}, 1, 0
+        return
+    end
     S.pos = math.max(0, S.size - math.floor((mb or LOAD_MB[O.back]) * 1048576))
     if not mb then S.pos = placeOf(S.path, O.back > 0 and os.time() - O.back * 3600 or os.time({ year = os.date('%Y'), month = os.date('%m'), day = os.date('%d'), hour = 0 }), S.pos, S.size) end
     S.rest, S.skip, S.q, S.at, S.last = '', S.pos > 0, {}, 1, 0
@@ -725,7 +741,7 @@ function openLog(mb)
     R.path = findLog()
     if not R.path then R.note = 'No log yet. Type /log on, then wait a few seconds.'; return false end
     openAt(R, mb)
-    R.goal, R.note, R.from = R.size, nil, R.pos
+    R.goal, R.note, R.from = R.stop or R.size, nil, R.pos
     if two then openAt(two, mb) end
     return true
 end
@@ -735,7 +751,12 @@ local function fetch(S)                     -- the next piece of one log, cut in
     local fh = io.open(S.path, 'rb')        -- opened fresh each time, so you can still move or delete the log
     if not fh then S.note = 'The log file is gone.'; S.pos = nil; return end
     local size = fh:seek('end')
-    if size < S.pos then S.pos, S.rest, S.skip = 0, '', false end   -- it was emptied or replaced
+    if size < S.pos then S.pos, S.rest, S.skip, S.stop = 0, '', false, nil end   -- it was emptied or replaced
+    if S.stop and S.pos >= S.stop then      -- the old part is read: on to what is being written now
+        S.stop, S.rest, S.pos = nil, '', size
+        fh:seek('set', math.max(0, size - 1))
+        S.skip = fh:read(1) ~= '\n'
+    end
     S.size = size
     if size == S.pos then fh:close(); return end
     fh:seek('set', S.pos)
@@ -759,6 +780,144 @@ local function fetch(S)                     -- the next piece of one log, cut in
         from = e + 1
     end
     S.rest = data:sub(from)
+end
+-- Searching the whole log for a mob. It only looks for the name, a little every frame, so a big log takes a few seconds
+-- and the meter keeps running. Lines less than a minute apart are one fight.
+function R.search(text)
+    text = tostring(text or ''):gsub('^%s+', ''):gsub('%s+$', ''):gsub("'", '`')
+    if #text < 3 then say('Type at least 3 letters of the name.'); return end
+    if not R.path then say('There is no log to search yet.'); return end
+    R.find = { text = text, low = text:lower(), pos = 0, size = sizeOf(R.path) or 0, rest = '', list = {}, busy = true }
+end
+local function found(q, ts, t)
+    if t:find(", '", 1, true) or t:find(", `", 1, true) then return end       -- somebody talking about it
+    local dead = t:match('^(.+) has been slain by ') or t:match('^You have slain (.+)!')
+    if dead and not dead:lower():find(q.low, 1, true) then dead = nil end
+    if not dead and not t:find(' points? of ') and not t:find(', but ', 1, true) then return end
+    local x = q.cur
+    if not x or ts - x.t1 > 60 or ts < x.t0 - 60 then
+        x = { t0 = ts, t1 = ts, n = 0, kills = 0 }
+        q.cur, q.list[#q.list + 1] = x, x
+        if #q.list > 1 and q.list[#q.list - 1].n < 3 and q.list[#q.list - 1].kills == 0 then table.remove(q.list, #q.list - 1) end   -- a stray hit, not a fight
+        if #q.list > 200 then table.remove(q.list, 1) end
+    end
+    x.t1, x.n = math.max(x.t1, ts), x.n + 1
+    if dead then x.kills, x.name, q.name = x.kills + 1, dead, dead end
+end
+function R.searchSome(budget)
+    local q, c0 = R.find, os.clock()
+    if not q or not q.busy then return false end
+    local fh = io.open(R.path, 'rb')
+    if not fh then q.busy = false; return false end
+    fh:seek('set', q.pos)
+    repeat
+        local data = q.pos < q.size and fh:read(math.min(65536, q.size - q.pos))
+        if not data or data == '' then
+            q.busy, q.pos, q.rest = false, q.size, ''
+            local x = q.list[#q.list]
+            if x and x.n < 3 and x.kills == 0 then table.remove(q.list) end
+            say('%s: %d fight%s in the log.', q.text, #q.list, #q.list == 1 and '' or 's')
+            break
+        end
+        q.pos = q.pos + #data
+        data = q.rest .. data
+        local last = data:match('.*()\n') or 0
+        q.rest = data:sub(last + 1)
+        if #q.rest > 65536 then q.rest = '' end
+        local low, at = data:lower(), 1
+        while true do
+            local a = low:find(q.low, at, true)
+            if not a or a > last then break end
+            local b = a
+            while b > 1 and data:byte(b - 1) ~= 10 do b = b - 1 end
+            local e = data:find('\n', a, true)
+            local l = data:sub(b, data:byte(e - 1) == 13 and e - 2 or e - 1)
+            local ts = whenOf(l)
+            if ts then found(q, ts, l:sub(28)) end
+            at = e + 1
+        end
+    until os.clock() - c0 > budget
+    fh:close()
+    return q.busy
+end
+-- Every line of one fight, from 15 seconds before the first blow to 5 seconds after the last.
+R.KINDS = { 'Everything', 'All but damage', 'Missed casts', 'Casting', 'Deaths' }
+local MISSED = { ' interrupted', ' fizzles', ' resisted the ', 'did not take hold', 'too far away', 'cannot see your target', "can't hit them", 'out of range' }
+function R.missed(l) for _, w in ipairs(MISSED) do if l:find(w, 1, true) then return true end end return false end
+function R.openFight(f, S)
+    if not f then say('No fight to show yet.'); return end
+    S = S or R
+    if not S.path then return end
+    local size = sizeOf(S.path) or 0
+    local q = { f = f, S = S, t0 = f.t0 - 15, t1 = f.any + 5, size = size, all = {}, show = {}, at = 0, rest = '', busy = true, kind = R.log and R.log.kind or R.KINDS[1], text = R.log and R.log.text or '', text2 = R.log and R.log.text2 or '', any = R.log and R.log.any or false, chat = R.log and R.log.chat or false }
+    q.pos = placeOf(S.path, q.t0, 0, size)
+    q.skip = q.pos > 0
+    R.log = q
+    R.refilter()
+end
+function R.refilter()
+    local q = R.log
+    if q then q.show, q.at = {}, 0; q.a, q.b = q.text:lower(), q.text2:lower() end
+end
+local function wanted(q, l)
+    if not q.chat and l:find(", '", 28, true) then return false end
+    if q.kind == 'Missed casts' then if not R.missed(l) then return false end
+    elseif q.kind == 'All but damage' then if l:find(' points? of ', 28) or l:find(', but ', 28, true) or l:find(' critical ', 28, true) or l:find('Crippling Blow', 28, true) or l:find(' has taken ', 28, true) then return false end
+    elseif q.kind == 'Casting' then if not l:find(' begins? to cast ', 28) and not l:find('You begin casting', 28, true) then return false end
+    elseif q.kind == 'Deaths' then if not l:find(' slain ', 28, true) then return false end end
+    if q.a == '' and q.b == '' then return true end
+    l = l:lower()
+    local a, b = q.a ~= '' and l:find(q.a, 28, true) ~= nil, q.b ~= '' and l:find(q.b, 28, true) ~= nil
+    if q.any or q.a == '' or q.b == '' then return a or b end      -- Or, or only one of them filled in
+    return a and b
+end
+function R.logSome(budget)                  -- true while there is more to do
+    local q, c0 = R.log, os.clock()
+    if not q or not q.busy and q.at >= #q.all then return false end
+    if q.busy then
+        local fh = io.open(q.S.path, 'rb')
+        if not fh then q.busy = false; return false end
+        fh:seek('set', q.pos)
+        repeat
+            local data = q.pos < q.size and fh:read(math.min(32768, q.size - q.pos))
+            if not data or data == '' or #q.all > 400000 then q.busy = false; break end
+            q.pos = q.pos + #data
+            data = q.rest .. data
+            local from = 1
+            while true do
+                local e = data:find('\n', from, true)
+                if not e then break end
+                local l = data:sub(from, data:byte(e - 1) == 13 and e - 2 or e - 1)
+                from = e + 1
+                if q.skip then q.skip = false
+                else
+                    local ts = whenOf(l)
+                    if ts and ts > q.t1 then q.busy = false; break end
+                    if ts and ts >= q.t0 then q.all[#q.all + 1] = l end
+                end
+            end
+            q.rest = data:sub(from)
+        until not q.busy or os.clock() - c0 > budget
+        fh:close()
+    end
+    while q.at < #q.all and os.clock() - c0 <= budget do
+        for _ = 1, 50 do
+            q.at = q.at + 1
+            local l = q.all[q.at]
+            if not l then q.at = #q.all; break end
+            if wanted(q, l) then q.show[#q.show + 1] = l end
+        end
+    end
+    return q.busy or q.at < #q.all
+end
+function R.saveFight(name)
+    local q = R.log
+    local dir = q.S.path:match('^(.*[/\\])') or ''
+    local p = string.format('%slazdps %s %s.txt', dir, (name:gsub('[^%w %-]', '')), os.date('%Y-%m-%d %H%M', q.f.first))
+    local fh = io.open(p, 'wb')
+    if not fh then say('Could not write %s', p); return end
+    fh:write(table.concat(q.show, '\r\n'), '\r\n'); fh:close()
+    say('Saved %d lines to %s', #q.show, p)
 end
 reading = R                           -- crit notices and the like belong to the log they were in
 local function use(S)
@@ -1067,7 +1226,7 @@ local function build(posting)
                         local r = all[row]
                         if not r then r = { name = row, dmg = 0, ab = {}, secs = {} }; all[row] = r end
                         r.dmg = r.dmg + a.dmg
-                        for s in pairs(m.act[who] or {}) do r.secs[s] = true end
+                        r.secs[who] = pickMob and m.act[who] or f.act[who]
                         for k, s in pairs(a.ab) do
                             add(r.ab, pre .. k, s)
                         end
@@ -1089,10 +1248,15 @@ local function build(posting)
         for name, r in pairs(all) do
             if r.dmg > 0 and (not O.only or group[name] or name == ME or group[r.owner or '']) then
                 local n, list = 0, {}
-                for _ in pairs(r.secs or {}) do n = n + 1 end
+                local one, more = nil, false
+                for _, a in pairs(r.secs or {}) do if one then more = true else one = a end end
+                if more then                -- he and his pet: a second in which both hit counts once
+                    local on = {}
+                    for _, a in pairs(r.secs) do for s in pairs(a.on) do if not on[s] then on[s] = true; n = n + 1 end end end
+                elseif one then n = one.n end
                 for _, z in pairs(r.ab) do list[#list + 1] = z end
                 table.sort(list, function(a, b) if a.dmg ~= b.dmg then return a.dmg > b.dmg end return a.name < b.name end)
-                r.active, r.list, r.dps = n / v.secs, list, r.dmg / v.secs
+                r.active, r.list, r.dps = math.min(1, n / v.secs), list, r.dmg / v.secs
                 r.known = r.known or pc[name] == true or name == 'Unnamed' or name == 'The gods'
                 v.total = v.total + r.dmg
                 v.rows[#v.rows + 1] = r
@@ -1157,6 +1321,36 @@ local function post(name)
     end
     local m = MODE[V.mode]
     queue(string.format('%s%s in %s: %s %s, %s %s |', V.mode == 'damage' and '' or m.name .. ' on ', V.title, clock(V.secs), short(V.total), m.word, short(V.dps), m.per), parts)
+end
+
+function U.copyText(name)                   -- what the Copy buttons put on the clipboard: like Post, but one name a line and nobody left out
+    local f, m, t = pick or fights[#fights], MODE[V.mode], {}
+    if not f then return nil end
+    t[1] = string.format('%s  (%s)', V.title, (os.date('%a %b %d, %I:%M %p', f.first):gsub(' 0', ' ')))
+    if V.mode == 'deaths' then
+        for i, x in ipairs(V.deaths or {}) do
+            if not name or name == i then
+                local from = {}
+                for k = 1, math.min(3, #x.d.from) do from[k] = x.d.from[k].name .. ' ' .. short(x.d.from[k].n) end
+                t[#t + 1] = string.format('%s  %s, killed by %s. Last %d seconds: took %s, healed %s%s', clock(x.at), x.name, x.d.by, RECAP, short(x.d.took), short(x.d.healed), from[1] and ' (' .. table.concat(from, ', ') .. ')' or '')
+            end
+        end
+        return t[2] and table.concat(t, '\n')
+    end
+    if name then
+        for _, r in ipairs(V.rows) do
+            if r.name == name then
+                t[#t + 1] = string.format('%s: %s %s, %s %s, %s', r.name, short(r.dmg), m.word, short(r.dps), m.per, clock(V.secs))
+                for _, z in ipairs(r.list) do
+                    if z.dmg > 0 then t[#t + 1] = string.format('%s: %s %s, %s (%.0f%%)', z.name, short(z.dmg / V.secs), m.per, short(z.dmg), 100 * z.dmg / r.dmg) end
+                end
+            end
+        end
+    else
+        t[#t + 1] = string.format('%s %s, %s %s, %s', short(V.total), m.word, short(V.dps), m.per, clock(V.secs))
+        for i, r in ipairs(V.rows) do t[#t + 1] = string.format('%d. %s: %s %s, %s (%.0f%%)', i, r.name, short(r.dps), m.per, short(r.dmg), 100 * r.share) end
+    end
+    return t[3] and table.concat(t, '\n')
 end
 
 -- ------------------------------------------------------------ window
@@ -1429,6 +1623,7 @@ local function drawAbilities(r)
         or string.format('%s: %s %s', r.name, short(r.dmg), MODE[V.mode].word))
     ImGui.SameLine()
     if ImGui.Button('Post abilities') then want.post, want.who = true, r.name end
+    ImGui.SameLine(); if ImGui.Button('Copy###copyab') then want.copy = r.name end
     if not r.known then
         ImGui.TextUnformatted('Not a player I know. If this is a pet, whose is it?')
         ImGui.SetNextItemWidth(130)
@@ -1500,6 +1695,7 @@ local function drawDeaths()
         if clicked() then openDeath = openDeath ~= d and d or nil end
         if openDeath == d then
             if ImGui.Button('Post this death') then want.post, want.who = true, i end
+            ImGui.SameLine(); if ImGui.Button('Copy###copydeath') then want.copy = i end
             ImGui.TextColored(1, .85, .4, 1, string.format('Last %d seconds: took %s, healed %s', RECAP, short(d.took), short(d.healed)))
             if d.biggest then ImGui.TextWrapped(string.format('Biggest hit: %s from %s (%s)', short(d.biggest.n), d.biggest.src, d.biggest.what)) end
             for k = 1, math.min(5, #d.from) do
@@ -1529,6 +1725,10 @@ local function drawDeaths()
 end
 
 local function drawFights()                 -- the list of fights, newest first
+    if ImGui.Button('Find') then TH.finding = not TH.finding end
+    ImGui.SameLine(0, 3)
+    if ImGui.Button('Log') then want.flog = true end
+    ImGui.SameLine(0, 3)
     ImGui.SetNextItemWidth(-1)
     local flags = ImGuiComboFlags and ImGuiComboFlags.HeightLargest or 0
     if not opens(ImGui.BeginCombo('##fight', pick and pick.line and pick.line.text or 'Latest fight', flags), endCombo) then return end
@@ -1588,7 +1788,7 @@ local function drawThemed(t)                -- title row, tabs, fight, bars, and
     ImGui.TextColored(t.hi[1], t.hi[2], t.hi[3], 1, 'LazDPS')
     local list, w = {}, 0                   -- from the right end
     if U.ready then list[#list + 1] = 'Update to ' .. U.ready.version .. '###update' end
-    for _, b in ipairs({ 'Post', 'Small', 'Options', 'x' }) do list[#list + 1] = b end
+    for _, b in ipairs({ 'Post', 'Copy', 'Small', 'Icon', 'Options', 'x' }) do list[#list + 1] = b end
     for i, b in ipairs(list) do w = w + TH.width((b:gsub('###.*', ''))) + 14 + (i > 1 and 4 or 0) end
     ImGui.SameLine(math.max(70, right - w))
     for i, b in ipairs(list) do
@@ -1596,7 +1796,7 @@ local function drawThemed(t)                -- title row, tabs, fight, bars, and
         local hot = b:find('^Update') ~= nil
         if hot then ImGui.PushStyleColor(ImGuiCol.Text, .4, 1, .5, 1); opens(true, popColor) end
         if ImGui.Button(b) then
-            if hot then want.update = true elseif b == 'Post' then want.post = true elseif b == 'Small' then want.small = true
+            if hot then want.update = true elseif b == 'Post' then want.post = true elseif b == 'Copy' then want.copy = true elseif b == 'Small' then want.small = true elseif b == 'Icon' then want.view = 'icon'
             elseif b == 'Options' then options = not options else shown = false; say('Hidden. Type /ldps to show it again.') end
         end
         if hot then shut() end
@@ -1671,7 +1871,9 @@ local function drawFull()
     if deaths then ImGui.TextUnformatted(string.format('%d death%s    %s', #(V.deaths or {}), #(V.deaths or {}) == 1 and '' or 's', clock(V.secs)))
     else ImGui.TextUnformatted(string.format('%s %s    %s %s    %s', short(V.dps), M.per, short(V.total), M.word, clock(V.secs))) end
     if ImGui.Button('Post to ' .. O.chan) then want.post = true end
+    ImGui.SameLine(); if ImGui.Button('Copy') then want.copy = true end
     ImGui.SameLine(); if ImGui.Button('Small') then want.small = true end
+    ImGui.SameLine(); if ImGui.Button('Icon') then want.view = 'icon' end
     ImGui.SameLine(); if ImGui.Button('Options') then options = not options end
     if options then drawOptions() end
     if deaths then drawDeaths(); return end
@@ -1763,6 +1965,7 @@ local function drawSmall()
     if ImGui.Button(MODE[O.mode].name) then setMode(O.mode == 'damage' and 'healing' or O.mode == 'healing' and 'tanking' or O.mode == 'tanking' and 'deaths' or 'damage') end
     ImGui.SameLine(); if ImGui.Button('Post') then want.post = true end
     ImGui.SameLine(); if ImGui.Button('Big') then want.small = true end
+    ImGui.SameLine(); if ImGui.Button('Icon') then want.view = 'icon' end
     ImGui.SameLine(); if ImGui.Button('-') then setScale(O.scale - .1) end
     ImGui.SameLine(); if ImGui.Button('+') then setScale(O.scale + .1) end
     if ImGui.Button('Keep: ' .. keepName(O.keep) .. '###keep') then   -- each click is the next choice
@@ -1772,6 +1975,71 @@ local function drawSmall()
     end
 end
 
+-- Just an icon: a sword over rising bars, with a green edge while something is being fought and a green dot when an
+-- update is out. A click opens what you had before, a right-click the Big window, and dragging moves it.
+function TH.art(list, x, y, n, t)           -- the picture, n wide
+    local function rgb(h) return { tonumber(h:sub(1, 2), 16) / 255, tonumber(h:sub(3, 4), 16) / 255, tonumber(h:sub(5, 6), 16) / 255 } end
+    local hi = t and t.hi or { .75, .8, .9 }
+    local lo = t and (type(t.trim) == 'table' and t.trim or rgb(t.trim)) or { .35, .4, .5 }
+    local wide = math.max(2, math.floor(n * .19 + .5))
+    for i, k in ipairs({ .36, .56, .78, 1 }) do
+        local x1 = math.floor(x + (i - 1) * (n - wide) / 3 + .5)
+        local y1, y2 = math.floor(y + n - n * k + .5), math.floor(y + n + .5)
+        local a, b = TH.u32(hi, .72), TH.u32(lo, .72)
+        list:AddRectFilledMultiColor(ImVec2(x1, y1), ImVec2(x1 + wide, y2), a, a, b, b)
+    end
+    local r, half = n * 1.24, math.sqrt(.5) -- the sword: length, and its direction (up and to the right)
+    local cx, cy = x + n / 2, y + n / 2
+    local function at(a, b) return ImVec2(cx + (a + b) * half * r, cy + (b - a) * half * r) end
+    local function quad(a1, a2, w, c) list:AddQuadFilled(at(a1, -w), at(a2, -w), at(a2, w), at(a1, w), c) end
+    local o, black = math.max(1, n / 24) / r, TH.u32({ 0, 0, 0 }, .85)
+    local light, dark = TH.u32({ .97, .98, 1 }), TH.u32({ .60, .66, .74 })
+    local w, neck, guard = .068, .35, -.20
+    quad(guard, neck, w + o, black)         -- a black edge first
+    list:AddTriangleFilled(at(neck, -w - o), at(.5 + o * 1.6, 0), at(neck, w + o), black)
+    quad(guard - .045 - o, guard + .045 + o, .18 + o, black)
+    quad(-.44 - o, guard, .038 + o, black)
+    list:AddCircleFilled(at(-.44, 0), (.062 + o) * r, black)
+    list:AddQuadFilled(at(guard, -w), at(neck, -w), at(neck, 0), at(guard, 0), light)
+    list:AddQuadFilled(at(guard, 0), at(neck, 0), at(neck, w), at(guard, w), dark)
+    list:AddTriangleFilled(at(neck, -w), at(.5, 0), at(neck, 0), light)
+    list:AddTriangleFilled(at(neck, 0), at(.5, 0), at(neck, w), dark)
+    quad(-.44, guard, .038, TH.u32(lo))
+    quad(guard - .045, guard + .045, .18, TH.u32(hi))
+    list:AddCircleFilled(at(-.44, 0), .062 * r, TH.u32(hi))
+end
+function TH.icon(t)
+    local n = 30 * O.scale
+    ImGui.Dummy(n, n)
+    local x, y = ImGui.GetWindowPos()
+    local w, h = ImGui.GetWindowSize()
+    local list, over = ImGui.GetWindowDrawList(), ImGui.IsWindowHovered()
+    local round = t and t.round or 5
+    if t then TH.back(t)
+    else
+        TH.box(list, x, y, x + w, y + h, 5, { .15, .16, .19 }, { .15, .16, .19 }, { .07, .07, .09 }, { .07, .07, .09 }, .95)
+        list:AddRect(ImVec2(x, y), ImVec2(x + w, y + h), TH.u32({ .45, .47, .52 }), 5)
+    end
+    if over then list:AddRectFilled(ImVec2(x + 2, y + 2), ImVec2(x + w - 2, y + h - 2), TH.u32({ 1, 1, 1 }, .10), round) end
+    TH.art(list, x + (w - n) / 2, y + (h - n) / 2, n, t)
+    if F then
+        for i = 0, 1 do list:AddRect(ImVec2(x + i, y + i), ImVec2(x + w - i, y + h - i), TH.u32({ .3, 1, .45 }, i == 0 and 1 or .55), t and t.double and i == 0 and 0 or round) end
+    end
+    if U.ready then
+        list:AddCircleFilled(ImVec2(x + w - 8, y + 8), 5, TH.u32({ 0, 0, 0 }))
+        list:AddCircleFilled(ImVec2(x + w - 8, y + 8), 4, TH.u32({ .3, 1, .45 }))
+    end
+    if over and not TH.down then
+        ImGui.SetTooltip((U.ready and 'LazDPS: version ' .. U.ready.version .. ' is out' or 'LazDPS') .. '\nClick to open, right-click for the Big window, drag to move')
+    end
+    if over and ImGui.IsMouseClicked(0) then TH.down = { x, y } end
+    if TH.down and ImGui.IsMouseReleased(0) then
+        if over and math.abs(TH.down[1] - x) < 3 and math.abs(TH.down[2] - y) < 3 then want.view = 'open' end   -- it did not move, so it was a click
+        TH.down = nil
+    end
+    if over and ImGui.IsMouseReleased(1) then want.view = 'big' end
+end
+
 local function drawPlain()                  -- if this MacroQuest does not like something above
     ImGui.TextUnformatted(string.format('%s  %s %s  %s', V.title, short(V.dps), MODE[V.mode].per or '', clock(V.secs)))
     for _, x in ipairs(V.deaths or {}) do ImGui.TextUnformatted(string.format('%s %s, killed by %s', clock(x.at), x.name, x.d.by)) end
@@ -1779,13 +2047,105 @@ local function drawPlain()                  -- if this MacroQuest does not like 
     if ImGui.Button('Post') then want.post = true end
 end
 
+function TH.find(t)                         -- the search window
+    if t then TH.head(t, 'Find a mob', R.find and R.find.busy and string.format('%d%%', 100 * R.find.pos / math.max(1, R.find.size)) or nil) end
+    ImGui.SetNextItemWidth(190)
+    local text = ImGui.InputText('##find', TH.typed or '')
+    if type(text) == 'string' then TH.typed = text end
+    local enter = try(function() return ImGui.IsItemDeactivated() and ImGui.IsKeyPressed(ImGuiKey.Enter) end, false)
+    ImGui.SameLine(); if ImGui.Button('Search') or enter then want.find = TH.typed end
+    ImGui.SameLine(); if ImGui.Button('Close') then TH.finding = false end
+    local q = R.find
+    if not q then ImGui.TextUnformatted('Part of the name is enough. It looks through the whole log.')
+    else
+        ImGui.TextUnformatted(q.busy and string.format('Searching for %s... %d%%', q.text, 100 * q.pos / math.max(1, q.size))
+            or #q.list == 0 and 'No fights with ' .. q.text .. ' in this log.' or string.format('%d fight%s. Click one to open it.', #q.list, #q.list == 1 and '' or 's'))
+        if #q.list > 0 then
+            ImGui.BeginChild('##found', 330, math.min(12, #q.list) * (ImGui.GetTextLineHeight() + 5) + 8)
+            opens(true, endChild)
+            for i = #q.list, 1, -1 do
+                local x = q.list[i]
+                if x.was ~= x.n .. (q.name or '') then
+                    x.was = x.n .. (q.name or '')
+                    x.text = string.format('%s  %s  %s%s', (os.date('%a %b %d, %I:%M %p', x.t0):gsub(' 0', ' ')), x.name or q.name or cap(q.text), clock(x.t1 - x.t0 + 1),
+                        x.kills == 0 and '  not killed' or x.kills > 1 and '  ' .. x.kills .. ' killed' or '')
+                end
+                ImGui.Selectable(x.text .. '##found' .. x.t0, R.slice == x)
+                if clicked() then want.open = x end
+            end
+            shut()
+        end
+    end
+    if R.slice then if ImGui.Button('Back to the latest fights') then want.load = 'start' end end
+end
+
+function TH.fightLog(t)                     -- the log of one fight
+    local q = R.log
+    if not q then return end
+    local name = title(q.f)
+    if t then TH.head(t, name, (os.date('%a %b %d, %I:%M %p', q.f.first):gsub(' 0', ' '))) else ImGui.TextUnformatted(name) end
+    CTL.pick('kind', 125, q.kind, R.KINDS, tostring, function(k) q.kind = k; R.refilter() end)
+    ImGui.SameLine(); ImGui.TextUnformatted('with')
+    for i, k in ipairs({ 'text', 'text2' }) do
+        ImGui.SameLine(); ImGui.SetNextItemWidth(120)
+        local text = ImGui.InputText('##log' .. k, q[k])
+        if type(text) == 'string' and text ~= q[k] then q[k] = text; R.refilter() end
+        if i == 1 then
+            ImGui.SameLine()
+            if ImGui.Button((q.any and 'Or' or 'And') .. '###andor') then q.any = not q.any; R.refilter() end
+        end
+    end
+    ImGui.SameLine()
+    local chat = ImGui.Checkbox('Chat', q.chat)
+    if chat ~= q.chat then q.chat = chat; R.refilter() end
+    if two then
+        ImGui.SameLine()
+        if ImGui.Button('From ' .. q.S.who .. '###whose') then want.flog = q.S == R and two or R end   -- the other of the two logs
+    end
+    if ImGui.Button('Copy lines') then want.fcopy = true end
+    ImGui.SameLine(); if ImGui.Button('Save to a file') then want.fsave = name end
+    ImGui.SameLine(); if ImGui.Button('Close') then TH.logging = false end
+    ImGui.SameLine(); ImGui.TextUnformatted((q.busy or q.at < #q.all) and 'Reading...' or string.format('%d of %d lines', #q.show, #q.all))
+    ImGui.BeginChild('##lines', 0, 0)
+    opens(true, endChild)
+    if TH.logOf ~= q or TH.logShow ~= q.show then TH.logOf, TH.logShow = q, q.show; ImGui.SetScrollY(0) end
+    local step = ImGui.GetTextLineHeightWithSpacing()
+    local n, _, high = #q.show, ImGui.GetContentRegionAvail()
+    local first = math.max(0, math.min(n - 1, math.floor(ImGui.GetScrollY() / step)))
+    local count = math.min(n - first, math.ceil((high or 400) / step) + 2)      -- only the lines in view are drawn
+    local gap = step - ImGui.GetTextLineHeight()
+    if first > 0 then ImGui.Dummy(1, first * step - gap) end
+    for i = first + 1, first + count do
+        local l = q.show[i]
+        local s = l:sub(13, 20) .. '  ' .. l:sub(28)
+        if l:find(' slain ', 28, true) then ImGui.TextColored(1, .42, .38, 1, s)
+        elseif R.missed(l) then ImGui.TextColored(1, .72, .35, 1, s)
+        elseif l:find(' to cast ', 28, true) then ImGui.TextColored(.62, .78, 1, 1, s)
+        else ImGui.TextUnformatted(s) end
+    end
+    if first + count < n then ImGui.Dummy(1, (n - first - count) * step - gap) end
+    shut()
+end
+
 local function draw()
+    if want.clip then                       -- the clipboard only answers while drawing
+        local ok = pcall(function() ImGui.SetClipboardText(want.clip) end)
+        want.clip, want.copied = nil, ok and 'Copied. Paste it with Ctrl+V.' or 'This MacroQuest cannot copy.'
+    end
     if not shown then return end
     local small, t = O.small and not broken, not broken and TH.now() or nil
     local undress = t and TH.dress(t)
     ImGui.SetNextWindowSize(480, 420, ImGuiCond.FirstUseEver)
     local vis, x, y, w
-    if small then
+    local icon = O.icon and not broken
+    if icon then
+        small = true
+        if TH.at then ImGui.SetNextWindowPos(TH.at[1], TH.at[2], ImGuiCond.FirstUseEver) end
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, 8, 8)
+        shown, vis = ImGui.Begin('LazDPS icon###lazdps_icon', shown, bor(ImGuiWindowFlags.NoTitleBar, ImGuiWindowFlags.AlwaysAutoResize, ImGuiWindowFlags.NoFocusOnAppearing,
+            ImGuiWindowFlags.NoBackground or 0, ImGuiWindowFlags.NoDocking or 0))
+        ImGui.PopStyleVar(1)
+    elseif small then
         local plate = mq.gettime() < hovered or t and O.panel   -- something behind it?
         shown, vis = ImGui.Begin('LazDPS small###lazdps_small', shown, bor(ImGuiWindowFlags.NoTitleBar, ImGuiWindowFlags.AlwaysAutoResize, ImGuiWindowFlags.NoFocusOnAppearing,
             plate and not t and 0 or ImGuiWindowFlags.NoBackground or 0))
@@ -1804,6 +2164,8 @@ local function draw()
                 x, y = ImGui.GetWindowPos()
                 w = ImGui.GetWindowWidth()
             end
+            if icon then TH.icon(t); return end
+            pcall(function() local px, py = ImGui.GetWindowPos(); TH.at = { px, py } end)   -- where the icon goes the first time
             if R.note then ImGui.TextUnformatted(R.note)
             elseif R.goal and not small and not t then ImGui.TextUnformatted('Reading old fights...') end
             if broken then drawPlain() elseif small then drawSmall() elseif t then drawThemed(t) else drawFull() end
@@ -1811,6 +2173,27 @@ local function draw()
         if err then failed(err) end
     end
     ImGui.End()
+    if TH.finding and not small and not broken then
+        if x then ImGui.SetNextWindowPos(x + w + 6, y, ImGuiCond.FirstUseEver) end
+        local seen
+        TH.finding, seen = ImGui.Begin('LazDPS find###lazdps_find', true, bor(t and ImGuiWindowFlags.NoTitleBar or 0, ImGuiWindowFlags.AlwaysAutoResize, t and ImGuiWindowFlags.NoBackground or 0))
+        if seen then
+            local err = safely(function() if t then TH.back(t) end TH.find(t) end)
+            if err then failed(err) end
+        end
+        ImGui.End()
+    end
+    if TH.logging and R.log and not small and not broken then
+        if x then ImGui.SetNextWindowPos(x + w + 6, y + 200, ImGuiCond.FirstUseEver) end
+        ImGui.SetNextWindowSize(620, 420, ImGuiCond.FirstUseEver)
+        local seen
+        TH.logging, seen = ImGui.Begin('LazDPS fight log###lazdps_log', true, bor(t and ImGuiWindowFlags.NoTitleBar or 0, t and ImGuiWindowFlags.NoBackground or 0))
+        if seen then
+            local err = safely(function() if t then TH.back(t) end TH.fightLog(t) end)
+            if err then failed(err) end
+        end
+        ImGui.End()
+    end
     if t and options and not small and x then
         ImGui.SetNextWindowPos(x + w + 6, y, ImGuiCond.FirstUseEver)
         local _, seen = ImGui.Begin('LazDPS options###lazdps_options', true, bor(ImGuiWindowFlags.NoTitleBar, ImGuiWindowFlags.AlwaysAutoResize, ImGuiWindowFlags.NoBackground or 0))
@@ -1932,7 +2315,14 @@ mq.bind('/ldps', function(a, b, c, ...)
         b = tostring(b or ''):lower()
         if CHAN[b] then O.chan = b end
         want.post = true
-    elseif a == 'small' then want.small = true
+    elseif a == 'copy' then want.copy = true
+    elseif a == 'log' and not b then want.flog = true; want.view = 'big'
+    elseif a == 'find' then
+        TH.finding, want.view = true, 'big'
+        if b then want.find = table.concat({ b, c, ... }, ' '):gsub('[_"]', ' '); TH.typed = want.find end
+    elseif a == 'small' then want.view = O.icon and 'small' or O.small and 'big' or 'small'
+    elseif a == 'icon' then want.view = O.icon and 'open' or 'icon'
+    elseif a == 'big' then want.view = 'big'
     elseif a == 'pet' then setPet(b or '', c or '', ...)
     elseif a == 'gap' and tonumber(b) then O.gap = math.max(3, math.min(120, tonumber(b))); saveOptions(); say('A fight ends after %d quiet seconds.', O.gap)
     elseif a == 'top' and (tonumber(b) or tostring(b):lower() == 'all') then
@@ -1950,7 +2340,7 @@ mq.bind('/ldps', function(a, b, c, ...)
         else say('Themes: %s', table.concat(TH.ORDER, ', ')) end
     elseif a == 'update' then want.update = true
     elseif a == 'stop' then running = false
-    else say('/ldps, damage, healing, tanking, deaths, post [group|raid|guild|say], small, pet <pet> <owner>, top <number or all>, keep <seconds or next>, second <name or off>, scale <0.7 to 3>, gap <seconds>, load <MB>, log <file>, theme <name>, update, stop') end
+    else say('/ldps, damage, healing, tanking, deaths, post [group|raid|guild|say], copy, find <mob>, log, small, big, icon, pet <pet> <owner>, top <number or all>, keep <seconds or next>, second <name or off>, scale <0.7 to 3>, gap <seconds>, load <MB>, log <file>, theme <name>, update, stop') end
 end)
 
 look()
@@ -1983,9 +2373,46 @@ while running do
             more = true
         end
     end
+    if want.find then R.search(want.find); want.find = nil end
+    if want.flog then
+        local f, S = pick or fights[#fights], want.flog
+        if S ~= true then R.openFight(R.log.f, S)
+        elseif TH.logging and R.log and R.log.f == f and f.over then TH.logging = false      -- the button closes it again
+        else R.openFight(f); TH.logging = f ~= nil end
+        want.flog = nil
+    end
+    if want.fcopy and R.log then
+        want.clip = R.log.show[1] and table.concat(R.log.show, '\r\n') or nil
+        if not want.clip then say('Nothing to copy.') end
+        want.fcopy = nil
+    end
+    if want.fsave and R.log then R.saveFight(want.fsave); want.fsave = nil end
+    if not R.goal and (R.logSome(BUDGET) or R.searchSome(BUDGET)) then more = true end
     if F and not more and os.time() - F.any > O.gap then closeFight() end
-    if want.load then R.asked = tonumber(want.load) ~= nil; restart(tonumber(want.load)); want.load = nil end
-    if want.pick ~= nil then pick, pickMob, want.pick, dirty = want.pick or nil, nil, nil, true end
+    if want.open then                       -- a fight out of the search
+        local x = want.open
+        want.open, want.load, R.asked, R.slice = nil, nil, true, x
+        restart()
+        R.show = { x = x, low = R.find and R.find.low or '' }
+        if O.small or O.icon then want.view = 'big' end
+    end
+    if R.show and not R.goal then           -- it is loaded: show the fight in it that did the most to that mob
+        local best, most
+        for _, f in ipairs(fights) do
+            if f.last >= R.show.x.t0 - 5 and f.first <= R.show.x.t1 + 5 then
+                for name, m in pairs(f.mobs) do
+                    if name:lower():find(R.show.low, 1, true) and m.dmg > (most or 0) then best, most = f, m.dmg end
+                end
+            end
+        end
+        if best then want.pick = best else say('No damage to it could be counted in that fight.') end
+        R.show = nil
+    end
+    if want.load then R.slice, R.show = nil, nil; R.asked = tonumber(want.load) ~= nil; restart(tonumber(want.load)); want.load = nil end
+    if want.pick ~= nil then
+        pick, pickMob, want.pick, dirty = want.pick or nil, nil, nil, true
+        if TH.logging then want.flog = nil; R.openFight(pick or fights[#fights]) end     -- the log follows the fight you pick
+    end
     if want.step then                       -- the fight before or after the one on screen
         local now, to = pick or fights[#fights], nil
         for _, x in ipairs(V.list) do       -- newest first
@@ -2001,11 +2428,18 @@ while running do
     if want.pet then setPet(want.pet[1], want.pet[2]); want.pet = nil end
     if want.death then                      -- clicked a death in the little box: open its story
         local d = want.death
-        want.death, O.small = nil, false
+        want.death, O.small, O.icon = nil, false, false
         back = back or O.mode
         for _, f in ipairs(fights) do for _, x in ipairs(f.deaths or {}) do if x == d then pick, pickMob = f, nil end end end
         openDeath = d
         setMode('deaths')
+    end
+    if want.view then                       -- icon, open (whatever it was before the icon), small or big
+        local to = want.view
+        want.view = nil
+        if to ~= 'open' then O.icon = to == 'icon' else O.icon = false end
+        if (to == 'small' or to == 'big') and O.small ~= (to == 'small') then want.small = true end
+        shown, want.save, dirty = true, true, true
     end
     if want.small then
         O.small = not O.small; want.small = nil; want.save = true; dirty = true
@@ -2025,7 +2459,14 @@ while running do
     if want.broken then say(shown and '\ayUsing a simpler window, because: %s' or '\arWindow hidden, because: %s', want.broken); want.broken = nil end
     if t >= nextLook then nextLook = t + 3000; look() end
     if hideAt and os.time() >= hideAt then dirty = true end
-    if dirty and t >= nextBuild then nextBuild = t + 500; dirty = false; build() end
+    if dirty and not O.icon and t >= nextBuild then nextBuild = t + 500; dirty = false; build() end
+    if want.copy then
+        build(true)
+        want.clip = U.copyText(want.copy ~= true and want.copy or nil)
+        if not want.clip then say('Nothing to copy yet.') end
+        want.copy, dirty = nil, true
+    end
+    if want.copied then say(want.copied); want.copied = nil end
     if want.post then build(true); dirty = false; post(want.who); want.post, want.who, dirty = nil, nil, true end
     if out[1] and t >= nextOut then nextOut = t + 700; mq.cmd(out.cmd .. ' ' .. table.remove(out, 1)) end
     mq.doevents()

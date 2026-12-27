@@ -17,8 +17,11 @@ It turns that character's log on by itself. Run it on one character only.
 
 ## Using it
 - **Small box:** the current fight: mob, total damage, DPS, and a bar for each person. Put your mouse on it for the buttons, or to drag it.
+- **Icon:** press Icon in either window, or type `/ldps icon`. Click it to open again, right-click for the Big window, drag to move it. It has a green edge during a fight and a green dot when an update is out.
 - **Big window:** damage, healing, tanking and deaths. Click a name for their abilities, or a death to see what killed them.
 - **Older fights:** open the list at the top, or step with < and >. Nameds are gold.
+- **Find:** type part of a mob's name and it lists every fight with it in your whole log. Click one to open it.
+- **Log:** every log line of the fight you are looking at. Show everything, or just missed casts, casting, deaths, or all but damage, and narrow it with two search words (And / Or). Copy the lines or save them to a file. Chat is left out unless you tick Chat.
 - **Pet with no owner?** Click its name and pick whose it is.
 - **Tank dies or gets ported?** Options > Second log. Pick another of your characters on the same PC, running E3. Whatever your tank missed gets filled in, and nothing is counted twice.
 - **Updates:** when a new version is out, an Update button shows up in the Big window. Your old version is kept as a backup.
@@ -27,7 +30,11 @@ It turns that character's log on by itself. Run it on one character only.
 | Command | What it does |
 |---|---|
 | `/ldps` | show or hide |
+| `/ldps small`, `/ldps big`, `/ldps icon` | switch between the three |
 | `/ldps post raid` | post the fight (or group, guild, say) |
+| `/ldps copy` | copy the fight, then paste it into Discord or anywhere with Ctrl+V (or press Copy) |
+| `/ldps find Vasella` | every fight with that mob in the log |
+| `/ldps log` | the log lines of this fight |
 | `/ldps keep 30` | seconds a fight stays in the small box after the mob dies |
 | `/ldps top 10` | how many names to show |
 | `/ldps second Bob` | add Bob's log (`off` for one log) |
