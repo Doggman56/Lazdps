@@ -50,8 +50,8 @@
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.19'
-local WHATS_NEW = 'Breakdowns and Compare show damage as well as DPS.'   -- one line; people see it before they update
+local VERSION = '3.20'
+local WHATS_NEW = 'Updating works on PCs that cannot check for revoked certificates.'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/init.lua'   -- where updates come from
 
 local LOAD_MB   = { [1] = 75, [3] = 200, [6] = 300, [12] = 300, [0] = 300 }   -- hours to load at the start (0 = today) and the most MB for each
@@ -1120,7 +1120,7 @@ do
     if ffiOK then pcall(ffi.cdef, 'unsigned int __stdcall WinExec(const char* cmd, unsigned int show);') end
     local base = string.format('%s/lazdps_update_%s', (tostring(mq.configDir):gsub('\\', '/')), ME)   -- curl reads a backslash as something else
     local SELF = tostring(try(function() return debug.getinfo(1, 'S').source end, '')):match('^@(.+)$')
-    local altLookup = false
+    local altLookup, altCert = false, false
     local function read(p)
         local fh = p and io.open(p, 'rb'); if not fh then return nil end
         local d = fh:read('*a'); fh:close()
@@ -1151,12 +1151,13 @@ do
         return true
     end
     function U.check(asked)
-        if U.state == 'busy' then return end
+        if U.state == 'busy' then U.asked = U.asked or asked; return end      -- already looking: just say how it went
         tidy()
         U.asked, U.at = asked, os.time()
         local cfg = { 'url = "' .. HOME .. '"', 'output = "' .. base .. '.lua"', 'stderr = "' .. base .. '.err"',
             'user-agent = "LazDPS ' .. VERSION .. '"', 'fail', 'silent', 'show-error', 'max-time = 20' }
         if altLookup then cfg[#cfg + 1] = 'doh-url = "https://1.1.1.1/dns-query"' end   -- some VPNs cannot look the site up
+        if altCert then cfg[#cfg + 1] = 'ssl-revoke-best-effort' end   -- only the list of revoked certificates may be missing; the certificate is still checked
         if not write(base .. '.cfg', table.concat(cfg, '\n') .. '\n') then U.state = 'idle'; return end
         local cmd, ran = 'curl.exe -q -K "' .. base .. '.cfg"', false
         if ffiOK then
@@ -1177,6 +1178,7 @@ do
         U.state = 'idle'
         tidy()
         if why and why:lower():find('resolv', 1, true) and not altLookup then altLookup = true; U.check(U.asked); return end
+        if why and why:find('REVOCATION', 1, true) and not altCert then altCert = true; U.check(U.asked); return end
         if not done then
             if U.asked then say('Could not look for an update: %s', why or text == '' and 'curl did not answer' or 'the file did not arrive whole') end
             return
