@@ -50,8 +50,8 @@
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.18'
-local WHATS_NEW = 'Compare: two groups, two people or two fights side by side. Groups you set by hand are remembered.'   -- one line; people see it before they update
+local VERSION = '3.19'
+local WHATS_NEW = 'Breakdowns and Compare show damage as well as DPS.'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/init.lua'   -- where updates come from
 
 local LOAD_MB   = { [1] = 75, [3] = 200, [6] = 300, [12] = 300, [0] = 300 }   -- hours to load at the start (0 = today) and the most MB for each
@@ -1265,9 +1265,9 @@ local function summary(f)                   -- one line of the fight list; worke
 end
 
 local MODE = {
-    damage  = { name = 'Damage',  per = 'DPS',  word = 'damage', col = 'Damage', heads = { 'DPS', 'Share', 'Hits', 'Crit', 'Avoid', 'Max' } },
-    healing = { name = 'Healing', per = 'HPS',  word = 'healed', col = 'Healed', heads = { 'HPS', 'Share', 'Heals', 'Crit', 'Max' } },
-    tanking = { name = 'Tanking', per = 'taken/s', word = 'taken', col = 'Taken', heads = { 'Per sec', 'Share', 'Hits', 'Avoid', 'Max' } },
+    damage  = { name = 'Damage',  per = 'DPS',  word = 'damage', col = 'Damage', heads = { 'DPS', 'Damage', 'Share', 'Hits', 'Crit', 'Avoid', 'Max' } },
+    healing = { name = 'Healing', per = 'HPS',  word = 'healed', col = 'Healed', heads = { 'HPS', 'Healed', 'Share', 'Heals', 'Crit', 'Max' } },
+    tanking = { name = 'Tanking', per = 'taken/s', word = 'taken', col = 'Taken', heads = { 'Per sec', 'Taken', 'Share', 'Hits', 'Avoid', 'Max' } },
     deaths  = { name = 'Deaths' },
 }
 local MODES = { 'damage', 'healing', 'tanking', 'deaths' }
@@ -1649,11 +1649,12 @@ function CMP.words(lines)                   -- to post (one line) or to copy (a 
     local D = CMP.D
     if not (D and D.a and D.b) then return nil end
     local head = D.kind == 'fights' and string.format('%s: %s vs %s', D.who, D.nameA, D.nameB) or string.format('%s vs %s on %s, %s', D.nameA, D.nameB, D.title, clock(D.secsA))
-    local t = { string.format('Total %s vs %s %s', short(D.a.dps), short(D.b.dps), D.mode.per) }
+    local function num(x, v) return lines and x and string.format('%s (%s)', short(v), short(x.dmg)) or short(v) end      -- copied text has the damage too
+    local t = { string.format('Total %s vs %s %s', num(D.a, D.a.dps), num(D.b, D.b.dps), D.mode.per) }
     for i, p in ipairs(D.rows) do
         if not lines and i > 8 then break end
         local n = D.people and D.kind == 'groups' and string.format('%s (%s, %s)', p.name, p.l and p.l.name or 'nobody', p.r and p.r.name or 'nobody') or p.name
-        t[#t + 1] = string.format('%s %s vs %s', n, short(p.a), short(p.b))
+        t[#t + 1] = string.format('%s %s vs %s', n, num(p.l, p.a), num(p.r, p.b))
     end
     if lines then return head .. '\n' .. table.concat(t, '\n') end
     return head .. ' |', t
@@ -2017,14 +2018,14 @@ local function drawAbilities(r)
     local heads = MODE[V.mode].heads
     if grid('##ab' .. V.mode, #heads + 1, bor(ImGuiTableFlags.RowBg, ImGuiTableFlags.BordersInnerH)) then
         ImGui.TableSetupColumn('Ability', ImGuiTableColumnFlags.WidthStretch)
-        for _, h in ipairs(heads) do ImGui.TableSetupColumn(h, ImGuiTableColumnFlags.WidthFixed, 48) end
+        for i, h in ipairs(heads) do ImGui.TableSetupColumn(h, ImGuiTableColumnFlags.WidthFixed, i == 2 and 54 or (h == 'Crit' or h == 'Avoid' or h == 'Hits') and 38 or 46) end
         ImGui.TableHeadersRow()
         for _, z in ipairs(r.list) do
             ImGui.TableNextRow()
             local tries = z.hits + z.miss
             ImGui.TableNextColumn(); ImGui.TextUnformatted(z.name)
             for i, h in ipairs(heads) do
-                local text = i == 1 and short(z.dmg / V.secs) or h == 'Share' and string.format('%.1f%%', 100 * z.dmg / math.max(1, r.dmg))
+                local text = i == 1 and short(z.dmg / V.secs) or i == 2 and short(z.dmg) or h == 'Share' and string.format('%.1f%%', 100 * z.dmg / math.max(1, r.dmg))
                     or h == 'Crit' and (z.hits > 0 and string.format('%.0f%%', 100 * z.crits / z.hits) or '-')
                     or h == 'Avoid' and (z.miss > 0 and string.format('%.0f%%', 100 * z.miss / tries) or '-')
                     or h == 'Max' and short(z.max) or tostring(z.hits)
@@ -2541,7 +2542,11 @@ function CMP.line(t, o)                     -- one line: the left bar grows to t
     if type(text) == 'string' then text = CMP.rgb(text) end
     if type(dim) == 'string' then dim = CMP.rgb(dim) end
     if type(track) == 'string' then track = CMP.rgb(track) end
-    local function put(tx, s, c) list:AddText(ImVec2(math.floor(tx), math.floor(y + 2)), TH.u32(c), s) end
+    local function put(tx, s, c)
+        tx = math.floor(tx)
+        if o.best then list:AddText(ImVec2(tx + 1, math.floor(y + 3)), TH.u32({ 0, 0, 0 }, .85), s) end      -- readable on a light bar too
+        list:AddText(ImVec2(tx, math.floor(y + 2)), TH.u32(c), s)
+    end
     if o.back then list:AddRectFilled(ImVec2(x - 3, y - 1), ImVec2(x + full + 3, y + h + 1), TH.u32(o.back, .45), 3) end
     if o.best then
         local round, room = t and t.bars or 3, .68   -- a full bar still leaves room for a name
@@ -2556,8 +2561,15 @@ function CMP.line(t, o)                     -- one line: the left bar grows to t
             s = CMP.fit(o.nameB, half * .32 - 8); put(b + half - 5 - TH.width(s), s, text)
         end
     end
-    put(a - 6 - TH.width(o.textA), o.textA, { 1, 1, 1 }); put(b + 6, o.textB, { 1, 1, 1 })
+    local wa, wb = TH.width(o.textA), TH.width(o.textB)
+    local main = o.head and dim or { 1, 1, 1 }
+    put(a - 6 - wa, o.textA, main); put(b + 6, o.textB, main)
+    if o.dmgA then                          -- the damage, outside of the DPS, lined up
+        local c, gap = o.head and dim or { .90, .89, .85 }, math.max(TH.width('000.0k'), wa, wb) + 16
+        put(a - gap - TH.width(o.dmgA), o.dmgA, c); put(b + gap, o.dmgB, c)
+    end
     local s = CMP.fit(o.text, mid - 8); put((a + b) / 2 - TH.width(s) / 2, s, o.best and text or dim)
+    if o.head then put(x + full - TH.width('Difference'), 'Difference', dim); ImGui.Dummy(full, h); return end
     local d = o.diff or (o.a >= o.b and '+' or '-') .. short(math.abs(o.a - o.b))
     local up = o.up; if up == nil then up = o.a >= o.b end
     put(x + full - TH.width(d), d, up and { .40, .88, .54 } or { 1, .48, .41 })
@@ -2609,8 +2621,10 @@ function CMP.window(t)
     ImGui.BeginChild('##cmpbody', 0, -(ImGui.GetTextLineHeight() + 12))
     opens(true, endChild)
     local mid, best = D.people and 110 or 150, math.max(D.a.dps, D.b.dps, 1)
-    CMP.line(t, { mid = mid, a = D.a.dps, b = D.b.dps, best = best, colorA = gold, colorB = gold, text = 'Total ' .. D.mode.per, textA = short(D.a.dps), textB = short(D.b.dps) })
-    if D.each then CMP.line(t, { mid = mid, a = D.each[1], b = D.each[2], best = math.max(D.each[1], D.each[2], 1), colorA = gold, colorB = gold, text = 'Per person', textA = short(D.each[1]), textB = short(D.each[2]) }) end
+    CMP.line(t, { mid = mid, head = true, text = '', textA = D.mode.per, textB = D.mode.per, dmgA = D.mode.col, dmgB = D.mode.col })
+    CMP.line(t, { mid = mid, a = D.a.dps, b = D.b.dps, best = best, colorA = gold, colorB = gold, text = 'Total', textA = short(D.a.dps), textB = short(D.b.dps), dmgA = short(D.a.dmg), dmgB = short(D.b.dmg) })
+    if D.each then CMP.line(t, { mid = mid, a = D.each[1], b = D.each[2], best = math.max(D.each[1], D.each[2], 1), colorA = gold, colorB = gold, text = 'Per person', textA = short(D.each[1]), textB = short(D.each[2]),
+        dmgA = short(D.a.dmg / math.max(1, #D.a.list)), dmgB = short(D.b.dmg / math.max(1, #D.b.list)) }) end
     if D.kind == 'fights' then CMP.line(t, { mid = mid, a = D.secsB, b = D.secsA, text = 'Length', textA = clock(D.secsA), textB = clock(D.secsB), diff = (D.secsA > D.secsB and '+' or '-') .. clock(math.abs(D.secsA - D.secsB)) }) end
     if D.factsA then
         local function pct(text, a, b, less) CMP.line(t, { mid = mid, a = a, b = b, text = text, textA = string.format('%.0f%%', 100 * a), textB = string.format('%.0f%%', 100 * b), diff = string.format('%+.0f%%', 100 * (a - b)), up = less and a <= b or not less and a >= b }) end
@@ -2627,7 +2641,7 @@ function CMP.window(t)
         local names = D.kind == 'groups'
         CMP.line(t, { mid = mid, a = p.a, b = p.b, best = D.best, colorA = color(p.l, p.r), colorB = color(p.r, p.l), text = p.name,
             nameA = names and (p.l and p.l.name or 'nobody') or nil, nameB = names and (p.r and p.r.name or 'nobody') or nil,
-            textA = p.l and short(p.a) or 'none', textB = p.r and short(p.b) or 'none',
+            textA = p.l and short(p.a) or 'none', textB = p.r and short(p.b) or 'none', dmgA = p.l and short(p.l.dmg) or '', dmgB = p.r and short(p.r.dmg) or '',
             back = not D.people and not p.l and p.b > .02 * D.b.dps and { .45, .16, .13 } or nil })
         if D.people and p.l and p.r and clicked() then
             if D.kind == 'groups' then CMP.kind, CMP.a, CMP.b = 'people', p.l.name, p.r.name else CMP.who = p.name end
@@ -2650,7 +2664,7 @@ local function draw()
     if not shown then return end
     local small, t = O.small and not broken, not broken and TH.now() or nil
     local undress = t and TH.dress(t)
-    ImGui.SetNextWindowSize(480, 420, ImGuiCond.FirstUseEver)
+    ImGui.SetNextWindowSize(550, 460, ImGuiCond.FirstUseEver)
     local vis, x, y, w
     local icon = O.icon and not broken
     if icon then
