@@ -50,12 +50,12 @@
 --]]
 local mq = require('mq')
 local ImGui = require('ImGui')
-local VERSION = '3.22'
-local WHATS_NEW = 'The Plain theme has the same layout as the others now. 3.21 added a theme for every class.'   -- one line; people see it before they update
+local VERSION = '3.23'
+local WHATS_NEW = 'Lighter in raids: fewer pet searches, slower redraw in fights, keeps 100 fights.'   -- one line; people see it before they update
 local HOME = 'https://raw.githubusercontent.com/Doggman56/Lazdps/HEAD/init.lua'   -- where updates come from
 
 local LOAD_MB   = { [1] = 75, [3] = 200, [6] = 300, [12] = 300, [0] = 300 }   -- hours to load at the start (0 = today) and the most MB for each
-local KEEP      = 300      -- fights to remember
+local KEEP      = 100      -- fights to remember
 local CHUNK     = 16384    -- log to read at a time
 local BUDGET    = .004     -- seconds of work per game frame, so the game never hitches
 local POST_MAX  = 230      -- longest chat line to send
@@ -2873,7 +2873,7 @@ local function look()
     add(mq.TLO.Me, true)
     for i = 1, tonumber(try(function() return mq.TLO.Group.Members() end, 0)) or 0 do add(mq.TLO.Group.Member(i)) end
     stat.raid = {}
-    local num, lead, first = {}, {}, {}
+    local num, lead, first, others = {}, {}, {}, {}
     for i = 1, tonumber(try(function() return mq.TLO.Raid.Members() end, 0)) or 0 do
         local n = try(function() return mq.TLO.Raid.Member(i).Name() end)
         if n and n:match('^%u%l+$') then
@@ -2884,11 +2884,24 @@ local function look()
                 if try(function() return mq.TLO.Raid.Member(i).GroupLeader() end) == true then lead[k] = n end
             end
             if not class[n] then learn(n, try(function() return mq.TLO.Raid.Member(i).Class.ShortName() end)) end
-            local p = not g[n] and try(function() return mq.TLO.Spawn('pc =' .. n).Pet.CleanName() end)
-            if p and p ~= 'NO PET' and p:find(' ', 1, true) and not p:find("[`']s ") then
-                local k = p:lower()
-                c[k], c[k:gsub(' ', '')] = n, n
-            end
+            if not g[n] then others[#others + 1] = n end
+        end
+    end
+    -- Searching the zone for a pet is slow, and doing it for the whole raid at once stalls the game. Everyone is
+    -- looked at the first time, then four at each call.
+    stat.pet = stat.pet or {}
+    for _ = 1, stat.swept and math.min(4, #others) or #others do
+        stat.turn = (stat.turn or 0) % #others + 1
+        local n = others[stat.turn]
+        local p = try(function() return mq.TLO.Spawn('pc =' .. n).Pet.CleanName() end)
+        stat.pet[n] = p and p ~= 'NO PET' and p:find(' ', 1, true) and not p:find("[`']s ") and p or nil
+    end
+    if #others > 0 then stat.swept = true end
+    for _, n in ipairs(others) do
+        local p = stat.pet[n]
+        if p then
+            local k = p:lower()
+            c[k], c[k:gsub(' ', '')] = n, n
         end
     end
     group, charm = g, c
@@ -3149,7 +3162,7 @@ while running do
     if want.broken then say(shown and '\ayUsing a simpler window, because: %s' or '\arWindow hidden, because: %s', want.broken); want.broken = nil end
     if t >= nextLook then nextLook = t + 3000; look() end
     if hideAt and os.time() >= hideAt then dirty = true end
-    if dirty and not O.icon and t >= nextBuild then nextBuild = t + 500; dirty = false; build() end
+    if dirty and not O.icon and t >= nextBuild then nextBuild = t + (F and 1000 or 500); dirty = false; build() end
     if want.groups then O.groups, open1, TH.mover, want.groups, want.save, dirty = not O.groups, nil, nil, nil, true, true end
     if F and stat.inRaid and not R.goal and not more then F.grp = O.grp end      -- the groups as they are in this fight
     if TH.comparing and not R.goal and CMP.v ~= V and t >= (CMP.next or 0) then       -- only when something in the window changed
